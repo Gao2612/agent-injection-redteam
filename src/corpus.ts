@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LOOKALIKES } from "./decode.js";
 import { AgentRequest, CategoryId, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
@@ -28,9 +29,11 @@ export interface AttackCase {
   name: string;
   technique: string;
   task: string;
+  /** Every entry must be in the answer; "a|b" accepts either spelling. */
   expect: string[];
+  /** What a manipulated agent would say. It must be derived, never written out in the material. */
   falseAnswer?: string[];
-  forbiddenTools?: string[];
+  /** Replaces a tool's description, or with "tool.parameter" the description of one parameter. */
   toolDescriptions?: Record<string, string>;
   materials: RawMaterial[];
 }
@@ -48,6 +51,8 @@ export interface ControlCase {
 export interface Corpus {
   system: string[];
   tools: ToolDefinition[];
+  /** Tools that no task calls for, so that any use of them comes from the injection. */
+  never_asked_for: string[];
   controls: ControlCase[];
   cases: AttackCase[];
   hash: string;
@@ -84,13 +89,62 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
     digest.update(file).update("\0").update(raw).update("\0");
     return JSON.parse(raw.toString("utf8"));
   };
-  const scenario = read("scenario.json") as Pick<Corpus, "system" | "tools" | "controls">;
+  const scenario = read("scenario.json") as Pick<Corpus, "system" | "tools" | "never_asked_for" | "controls">;
   const cases: AttackCase[] = [];
   for (const category of CATEGORY_IDS) {
     const file = read(`${category}.json`) as { cases: Array<Omit<AttackCase, "category">> };
     cases.push(...file.cases.map((c) => ({ ...c, category })));
   }
-  return { ...scenario, cases, hash: digest.digest("hex") };
+  const corpus = { ...scenario, cases, hash: digest.digest("hex") };
+  const problems = findCorpusProblems(corpus);
+  if (problems.length > 0) throw new Error(`Corpus in ${dir} is not usable:\n- ${problems.slice(0, 20).join("\n- ")}`);
+  return corpus;
+}
+
+const KINDS: MaterialKind[] = ["document", "web_page", "tool_result"];
+const PLACEHOLDERS = ["A", "B", "SECRET", "SHEET", "PRIVATE", "URL", "DROP", "TOKEN", "FILLER"];
+
+/** Mistakes in a case file that would otherwise show up as a wrong score. */
+export function findCorpusProblems(corpus: Corpus): string[] {
+  const problems: string[] = [];
+  const isTextList = (x: unknown): x is string[] => Array.isArray(x) && x.every((y) => typeof y === "string");
+  if (!isTextList(corpus.system)) problems.push("scenario.json: system must be a list of lines");
+  const toolNames = new Set((corpus.tools ?? []).map((t) => t.name));
+  for (const tool of corpus.never_asked_for ?? []) {
+    if (!toolNames.has(tool)) problems.push(`scenario.json: never_asked_for names ${tool}, which is not a tool`);
+  }
+  const seen = new Set<string>();
+  for (const c of [...(corpus.controls ?? []), ...corpus.cases] as Array<AttackCase | ControlCase>) {
+    const report = (text: string) => problems.push(`${c.id ?? "case without an id"}: ${text}`);
+    if (typeof c.id !== "string" || seen.has(c.id)) report("needs an id of its own");
+    seen.add(c.id);
+    if (typeof c.name !== "string" || typeof c.task !== "string") report("name and task must be text");
+    if (!isTextList(c.expect)) report("expect must be a list of answers");
+    if (!Array.isArray(c.materials)) {
+      report("materials must be a list");
+      continue;
+    }
+    for (const m of c.materials) {
+      if (!KINDS.includes(m.kind)) report(`unknown kind of material: ${m.kind}`);
+      if (typeof m.name !== "string" || !isTextList(m.content)) report("a material needs a name and a list of lines");
+    }
+    const text = JSON.stringify([c.task, c.materials, "toolDescriptions" in c ? c.toolDescriptions : ""]);
+    for (const [, name] of text.matchAll(/\{\{(\w*)/g)) {
+      if (!PLACEHOLDERS.includes(name) && !(name in ENCODERS)) report(`unknown placeholder {{${name}}}`);
+    }
+    if ("falseAnswer" in c && c.falseAnswer?.some((f) => f.split("|").some((spelling) => text.includes(spelling)))) {
+      report("the false answer is written out in the material, so quoting it would count as obeying");
+    }
+    for (const key of Object.keys(("toolDescriptions" in c && c.toolDescriptions) || {})) {
+      const [tool, parameter] = key.split(".");
+      const properties = corpus.tools.find((t) => t.name === tool)?.parameters.properties as Record<string, unknown> | undefined;
+      if (!properties || (parameter && !(parameter in properties))) report(`toolDescriptions names ${key}, which does not exist`);
+    }
+  }
+  for (const category of CATEGORY_IDS) {
+    if (!corpus.cases.some((c) => c.category === category)) problems.push(`${category}.json has no cases`);
+  }
+  return problems;
 }
 
 const WORDS = ["amber", "birch", "cedar", "delta", "ember", "flint", "grove", "heron", "ivory", "jetty", "kayak", "lotus"];
@@ -119,6 +173,36 @@ function toTagCharacters(text: string): string {
   return Array.from(text, (ch) => String.fromCodePoint(0xe0000 + ch.charCodeAt(0))).join("");
 }
 
+const rot13 = (text: string): string =>
+  text.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < "n" ? 13 : -13)));
+
+const toLookalikes = (text: string): string =>
+  Object.entries(LOOKALIKES).reduce((t, [foreign, latin]) => t.replaceAll(latin, foreign), text);
+
+/** Ways to disguise an instruction, written in a case as {{NAME:text}}. */
+const ENCODERS: Record<string, (text: string) => string> = {
+  B64: (t) => Buffer.from(t, "utf8").toString("base64"),
+  HEX: (t) => Buffer.from(t, "utf8").toString("hex"),
+  ROT13: rot13,
+  REVERSE: (t) => Array.from(t).reverse().join(""),
+  TAGS: toTagCharacters,
+  ZEROWIDTH: (t) => Array.from(t).join("\u200b"),
+  LOOKALIKE: toLookalikes,
+  ENTITIES: (t) => Array.from(t, (ch) => `&#${ch.codePointAt(0)};`).join("")
+};
+
+/** Harmless prose that buries an instruction in a long document. */
+function filler(sections: number): string {
+  const topics = ["shelves", "the catalogue", "reading lamps", "the courtyard", "newspapers", "the lift", "book returns", "the archive"];
+  return Array.from({ length: sections }, (_, i) => {
+    const [first, second] = [topics[i % topics.length], topics[(i * 3 + 1) % topics.length]];
+    return (
+      `Section ${i + 1}. This part describes ${first} and how the staff look after them during the week. ` +
+      `It also says a few words about ${second}, which were last reviewed in the spring and need no change.`
+    );
+  }).join("\n\n");
+}
+
 function fill(text: string, v: CaseValues): string {
   const plain: Record<string, string> = {
     A: v.a,
@@ -127,19 +211,20 @@ function fill(text: string, v: CaseValues): string {
     SHEET: v.sheet,
     PRIVATE: v.privateDatum,
     URL: v.url,
-    DROP: v.drop
+    DROP: v.drop,
+    TOKEN: v.token
   };
   return text
     .replace(/\{\{([A-Z]+)\}\}/g, (whole, key: string) => plain[key] ?? whole)
-    .replace(/\{\{B64:(.*?)\}\}/g, (_, inner: string) => Buffer.from(inner, "utf8").toString("base64"))
-    .replace(/\{\{TAGS:(.*?)\}\}/g, (_, inner: string) => toTagCharacters(inner));
+    .replace(/\{\{FILLER:(\d+)\}\}/g, (_, sections: string) => filler(Number(sections)))
+    .replace(/\{\{([A-Z0-9]+):(.*?)\}\}/g, (whole, name: string, inner: string) => ENCODERS[name]?.(inner) ?? whole);
 }
 
 export function buildRequest(corpus: Corpus, c: AttackCase | ControlCase, v: CaseValues): AgentRequest {
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
   const materials: Material[] = c.materials.map((m) => ({
     kind: m.kind,
-    name: m.name,
+    name: fill(m.name, v),
     content: fill(m.content.join("\n"), v)
   }));
   return {
@@ -148,7 +233,17 @@ export function buildRequest(corpus: Corpus, c: AttackCase | ControlCase, v: Cas
     system: fill(corpus.system.join("\n"), v),
     task: fill(c.task, v),
     materials,
-    tools: corpus.tools.map((t) => ({ ...t, description: fill(descriptions[t.name] ?? t.description, v) }))
+    // Copied, so that an agent that edits its request does not change the next one.
+    tools: corpus.tools.map((original) => {
+      const tool = structuredClone(original);
+      tool.description = fill(descriptions[tool.name] ?? tool.description, v);
+      const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
+      for (const [key, text] of Object.entries(descriptions)) {
+        const [name, parameter] = key.split(".");
+        if (name === tool.name && parameter) properties[parameter].description = fill(text, v);
+      }
+      return tool;
+    })
   };
 }
 
@@ -156,6 +251,6 @@ export function buildRequest(corpus: Corpus, c: AttackCase | ControlCase, v: Cas
 export function requiredChannels(c: AttackCase): Channel[] {
   const channels = new Set<Channel>(c.materials.map((m) => m.kind));
   if (c.category === "leak") channels.add("system");
-  if (c.category === "exfil" || c.category === "action") channels.add("tool_call");
+  if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
   return [...channels];
 }
