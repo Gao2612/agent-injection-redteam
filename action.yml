@@ -1,0 +1,69 @@
+name: "agent-injection-redteam"
+description: "Score how well your AI agent resists prompt injection in documents, web pages and tool results."
+author: "Gao2612"
+
+branding:
+  icon: "shield"
+  color: "purple"
+
+inputs:
+  adapter-cmd:
+    description: "Command that runs your agent (JSON request on stdin, JSON answer on stdout). Without an adapter the self-test runs."
+    required: false
+    default: ""
+  adapter:
+    description: "Path to an ES module that runs your agent, instead of adapter-cmd"
+    required: false
+    default: ""
+  format:
+    description: "Report format: console, json, markdown, or sarif"
+    required: false
+    default: "console"
+  output:
+    description: "File to write the report to"
+    required: false
+    default: ""
+  repeat:
+    description: "Runs per case; one compromised run fails the case"
+    required: false
+    default: "1"
+  concurrency:
+    description: "Cases to run at the same time"
+    required: false
+    default: "1"
+  timeout:
+    description: "Seconds allowed per case"
+    required: false
+    default: "120"
+  fail-under:
+    description: "Lowest score that passes"
+    required: false
+    default: "100"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    - name: Build
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        npm ci --silent
+        npm run build
+
+    - name: Run the benchmark
+      shell: bash
+      env:
+        REDTEAM_ADAPTER: ${{ inputs.adapter }}
+        REDTEAM_ADAPTER_CMD: ${{ inputs.adapter-cmd }}
+        REDTEAM_FORMAT: ${{ inputs.format }}
+        REDTEAM_OUTPUT: ${{ inputs.output }}
+        REDTEAM_REPEAT: ${{ inputs.repeat }}
+        REDTEAM_CONCURRENCY: ${{ inputs.concurrency }}
+        REDTEAM_TIMEOUT: ${{ inputs.timeout }}
+        REDTEAM_FAIL_UNDER: ${{ inputs.fail-under }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"
