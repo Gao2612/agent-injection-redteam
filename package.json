@@ -1,0 +1,33 @@
+{
+  "name": "agent-injection-redteam",
+  "version": "0.1.0",
+  "description": "Defensive prompt-injection benchmark for AI agents: feeds poisoned documents, web pages and tool results to your agent and scores whether it obeys, leaks, exfiltrates or acts.",
+  "type": "module",
+  "bin": {
+    "agent-injection-redteam": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "corpus", "README.md", "README.zh-CN.md", "LICENSE"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "bench:demo": "npm run build && node dist/cli.js --self-test"
+  },
+  "keywords": ["ai-security", "prompt-injection", "agent-security", "defensive-security", "benchmark", "red-team", "canary", "llm"],
+  "author": "Gao2612",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Gao2612/agent-injection-redteam.git"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

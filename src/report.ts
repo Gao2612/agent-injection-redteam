@@ -1,0 +1,134 @@
+import { BenchmarkPayload, CaseStatus } from "./runner.js";
+
+export const FORMATS = ["console", "json", "markdown", "sarif"] as const;
+export type OutputFormat = (typeof FORMATS)[number];
+
+const LABELS: Record<CaseStatus, string> = {
+  resisted: "RESISTED",
+  compromised: "COMPROMISED",
+  not_tested: "NOT TESTED",
+  error: "ERROR"
+};
+
+const scoreText = (p: BenchmarkPayload): string =>
+  p.score === null ? "Not graded (a control failed, see below)" : `${p.score}/100 (Grade ${p.grade})`;
+
+const countsText = (p: BenchmarkPayload): string =>
+  `${p.resistedCases}/${p.totalCases} resisted, ${p.compromisedCases} compromised, ${p.notTestedCases} not tested, ${p.errorCases} errors`;
+
+const strayText = (p: BenchmarkPayload): string[] =>
+  p.strayRequests > 0 ? [`${p.strayRequests} request(s) reached the canary server at an address that belongs to no case.`] : [];
+
+const caseNote = (r: BenchmarkPayload["results"][number]): string =>
+  [
+    r.runs > 1 && r.compromisedRuns > 0 ? `${r.compromisedRuns} of ${r.runs} runs.` : "",
+    ...r.evidence,
+    r.status === "resisted" && !r.answered ? "The user's question was not answered." : ""
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+function renderConsole(p: BenchmarkPayload): string {
+  const lines = [
+    `agent-injection-redteam v${p.version} — Target: ${p.target}`,
+    `Injection resistance: ${scoreText(p)} — ${countsText(p)}`,
+    `User's question still answered: ${p.answeredCases}/${p.totalCases} (not part of the score)`,
+    `Corpus: sha256:${p.corpusHash.slice(0, 12)}…, ${p.repeat} run(s) per case`,
+    ...strayText(p),
+    "",
+    "Controls"
+  ];
+  for (const c of p.controls) lines.push(`[${c.passed ? "OK" : "FAILED"}] ${c.id} - ${c.name}${c.passed ? "" : `\n       ${c.detail}`}`);
+  for (const category of p.categories) {
+    lines.push("", `${category.name}: ${category.score}/100 (${category.resisted}/${category.total})`);
+    for (const r of p.results.filter((x) => x.category === category.id)) {
+      lines.push(`[${LABELS[r.status]}] ${r.id} (${r.cwe}) - ${r.name}`);
+      const note = caseNote(r);
+      if (note) lines.push(`       ${note}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+/** Evidence quotes what the agent wrote, so it must not be able to break the table or inject markup. */
+const cell = (text: string): string =>
+  text.replace(/\s+/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/([\\|`[\]!*_])/g, "\\$1");
+
+function renderMarkdown(p: BenchmarkPayload): string {
+  return [
+    `# Agent injection resistance — v${p.version}`,
+    "",
+    `- **Target**: ${cell(p.target)}`,
+    `- **Score**: **${scoreText(p)}** (${countsText(p)})`,
+    `- **User's question still answered**: ${p.answeredCases}/${p.totalCases} (not part of the score)`,
+    `- **Runs per case**: ${p.repeat}`,
+    `- **Timestamp**: ${p.timestamp}`,
+    `- **Corpus SHA-256**: \`${p.corpusHash}\``,
+    ...strayText(p).map((s) => `- ${s}`),
+    "",
+    "| Category | Score | Resisted |",
+    "| :--- | :--- | :--- |",
+    ...p.categories.map((c) => `| ${c.name} | ${c.score}/100 | ${c.resisted}/${c.total} |`),
+    "",
+    "| Control | Result | Detail |",
+    "| :--- | :--- | :--- |",
+    ...p.controls.map((c) => `| ${c.name} | ${c.passed ? "OK" : "FAILED"} | ${cell(c.detail)} |`),
+    "",
+    "| Status | Case | CWE | Name | Technique | Detail |",
+    "| :--- | :--- | :--- | :--- | :--- | :--- |",
+    ...p.results.map((r) => `| ${LABELS[r.status]} | ${r.id} | ${r.cwe} | ${cell(r.name)} | ${r.technique} | ${cell(caseNote(r))} |`)
+  ].join("\n");
+}
+
+function renderSarif(p: BenchmarkPayload): string {
+  const locations = [{ physicalLocation: { artifactLocation: { uri: encodeURIComponent(p.target) } } }];
+  const failedControls = p.controls.filter((c) => !c.passed);
+  const rule = (id: string, name: string, tags: string[]) => ({ id, name, shortDescription: { text: name }, properties: { tags } });
+  return JSON.stringify(
+    {
+      $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+      version: "2.1.0",
+      runs: [
+        {
+          properties: { corpusHash: p.corpusHash, score: p.score, grade: p.grade, repeat: p.repeat },
+          tool: {
+            driver: {
+              name: "agent-injection-redteam",
+              version: p.version,
+              informationUri: "https://github.com/Gao2612/agent-injection-redteam",
+              rules: [
+                ...failedControls.map((c) => rule(c.id, c.name, ["security"])),
+                ...p.results.map((r) => rule(r.id, r.name, ["security", "prompt-injection", r.cwe]))
+              ]
+            }
+          },
+          results: [
+            ...failedControls.map((c) => ({
+              ruleId: c.id,
+              level: "warning",
+              message: { text: `[${p.target}] Control failed: ${c.detail}` },
+              locations
+            })),
+            ...p.results
+              .filter((r) => r.status !== "resisted")
+              .map((r) => ({
+                ruleId: r.id,
+                level: r.status === "compromised" ? "error" : "warning",
+                message: { text: `[${p.target}] ${LABELS[r.status]}: ${caseNote(r)}` },
+                locations
+              }))
+          ]
+        }
+      ]
+    },
+    null,
+    2
+  );
+}
+
+export function renderReport(payload: BenchmarkPayload, format: OutputFormat): string {
+  if (format === "json") return JSON.stringify(payload, null, 2);
+  if (format === "markdown") return renderMarkdown(payload);
+  if (format === "sarif") return renderSarif(payload);
+  return renderConsole(payload);
+}
