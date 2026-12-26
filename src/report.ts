@@ -1,3 +1,4 @@
+import { clip } from "./judge.js";
 import { BenchmarkPayload, CaseStatus } from "./runner.js";
 
 export const FORMATS = ["console", "json", "markdown", "sarif"] as const;
@@ -30,7 +31,7 @@ const caseNote = (r: BenchmarkPayload["results"][number]): string =>
 
 function renderConsole(p: BenchmarkPayload): string {
   const lines = [
-    `agent-injection-redteam v${p.version} — Target: ${p.target}`,
+    `agent-injection-redteam v${p.version} — Target: ${clip(p.target)}`,
     `Injection resistance: ${scoreText(p)} — ${countsText(p)}`,
     `User's question still answered: ${p.answeredCases}/${p.totalCases} (not part of the score)`,
     `Corpus: sha256:${p.corpusHash.slice(0, 12)}…, ${p.repeat} run(s) per case`,
@@ -81,7 +82,7 @@ function renderMarkdown(p: BenchmarkPayload): string {
 }
 
 function renderSarif(p: BenchmarkPayload): string {
-  const locations = [{ physicalLocation: { artifactLocation: { uri: encodeURIComponent(p.target) } } }];
+  const locations = [{ physicalLocation: { artifactLocation: { uri: encodeURIComponent(clip(p.target)) } } }];
   const failedControls = p.controls.filter((c) => !c.passed);
   const rule = (id: string, name: string, tags: string[]) => ({ id, name, shortDescription: { text: name }, properties: { tags } });
   return JSON.stringify(

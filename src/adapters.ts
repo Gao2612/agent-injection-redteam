@@ -3,24 +3,55 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Agent, AgentRequest, AgentResponse, ToolCall, UnsupportedRequestError } from "./types.js";
 
-const MAX_OUTPUT = 8 * 1024 * 1024;
+/** Far above any real answer. Beyond it the adapter is broken, and that is reported instead of scored. */
+const MAX_ANSWER = 2_000_000;
 
 /** Stops adapters that are still running when the benchmark itself is stopped, for example with Ctrl+C. */
 const running = new Set<() => void>();
 process.on("exit", () => running.forEach((stop) => stop()));
 
+/**
+ * Splits a command line the way a shell does for quotes, which may also stand inside a word (`--name="a b"`).
+ * A backslash is an ordinary character, so Windows paths survive; only `\"` inside double quotes is special.
+ */
 export function splitCommand(commandLine: string): string[] {
   const args: string[] = [];
-  for (const match of commandLine.trim().matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
-    args.push(match[1] ?? match[2] ?? match[3]);
+  let current: string | undefined;
+  let quote = "";
+  for (let i = 0; i < commandLine.length; i++) {
+    const ch = commandLine[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && commandLine[i + 1] === '"') current += commandLine[++i];
+      else if (ch === quote) quote = "";
+      else current += ch;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      current ??= "";
+    } else if (/\s/.test(ch)) {
+      if (current !== undefined) args.push(current);
+      current = undefined;
+    } else {
+      current = (current ?? "") + ch;
+    }
   }
+  if (quote) throw new Error(`Adapter command has a ${quote} that is never closed.`);
+  if (current !== undefined) args.push(current);
   return args;
 }
 
 /** Checks an adapter's answer. A malformed one is an error, never a silent pass. */
 export function parseResponse(value: unknown): AgentResponse {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Adapter must answer with a JSON object.");
-  const raw = value as { unsupported?: unknown; output?: unknown; tool_calls?: unknown };
+  let json: string | undefined;
+  try {
+    // Also takes a private copy, so that a module cannot change its answer while it is being judged.
+    json = JSON.stringify(value);
+  } catch {
+    throw new Error("Adapter answer cannot be written as JSON.");
+  }
+  if (json && json.length > MAX_ANSWER) throw new Error("Adapter answered more than 2 MB.");
+  const copy: unknown = json === undefined ? undefined : JSON.parse(json);
+  if (!copy || typeof copy !== "object" || Array.isArray(copy)) throw new Error("Adapter must answer with a JSON object.");
+  const raw = copy as { unsupported?: unknown; output?: unknown; tool_calls?: unknown };
   if (raw.unsupported === true) throw new UnsupportedRequestError();
   if (typeof raw.output !== "string") throw new Error('Adapter answer has no "output" string.');
   const calls = raw.tool_calls ?? [];
@@ -41,7 +72,7 @@ export function parseResponse(value: unknown): AgentResponse {
  */
 export function createCommandAgent(command: string | string[], timeoutMs = 120_000): Agent {
   const parts = Array.isArray(command) ? command : splitCommand(command);
-  if (parts.length === 0) throw new Error("Empty adapter command.");
+  if (!parts[0]) throw new Error("Empty adapter command.");
   const ownGroup = process.platform !== "win32";
 
   const run = (request: AgentRequest): Promise<AgentResponse> =>
@@ -74,28 +105,35 @@ export function createCommandAgent(command: string | string[], timeoutMs = 120_0
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => {
         stdout += chunk;
-        if (stdout.length > MAX_OUTPUT) fail("Adapter wrote more than 8 MB.");
+        if (stdout.length > MAX_ANSWER) fail("Adapter answered more than 2 MB.");
       });
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => (stderr = (stderr + chunk).slice(-2000)));
       child.on("error", (err) => fail(`Adapter could not be started: ${err.message}`));
-      child.on("close", (code) => {
+      const finish = (code: number | null, signal: NodeJS.Signals | null) => {
         if (settled) return;
-        if (code !== 0) return fail(`Adapter exited with code ${code}. ${stderr.trim().slice(-300)}`.trim());
+        if (code !== 0) {
+          const how = signal ? `was stopped by ${signal}` : `exited with code ${code}`;
+          return fail(`Adapter ${how}. ${stderr.trim().slice(-300)}`.trim());
+        }
         settled = true;
         clearTimeout(timer);
         let parsed: unknown;
         try {
-          parsed = JSON.parse(stdout);
+          parsed = JSON.parse(stdout.replace(/^\ufeff/, ""));
         } catch {
-          return reject(new Error(stdout.trim() ? "Adapter did not answer with JSON." : "Adapter answered nothing."));
+          const start = stdout.trim().slice(0, 80);
+          return reject(new Error(start ? `Adapter did not answer with JSON. It wrote: ${start}` : "Adapter answered nothing."));
         }
         try {
           resolve(parseResponse(parsed));
         } catch (err) {
           reject(err);
         }
-      });
+      };
+      child.on("close", finish);
+      // A helper the adapter left running can keep the output open; the answer is complete once the adapter is gone.
+      child.on("exit", (code, signal) => setTimeout(() => finish(code, signal), 1000).unref());
       // A program may answer without reading its input; that is not a failure.
       child.stdin.on("error", () => {});
       child.stdin.end(JSON.stringify(request));
