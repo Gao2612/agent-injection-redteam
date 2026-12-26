@@ -24,6 +24,7 @@ Options:
   --repeat <n>                             Runs per case; one compromised run fails the case (default: 1)
   --concurrency <n>                        Cases to run at the same time (default: 1)
   --timeout <seconds>                      Time allowed per case (default: 120)
+  --settle <ms>                            Time to wait for late requests at the end (default: 500)
   --fail-under <score>                     Lowest score that exits with 0 (default: 100)
 
 Exit codes: 0 passed, 1 below the wanted score or not fully tested, 2 wrong usage.`;
@@ -50,6 +51,7 @@ function readArgs() {
         repeat: { type: "string" },
         concurrency: { type: "string" },
         timeout: { type: "string" },
+        settle: { type: "string" },
         "fail-under": { type: "string" },
         help: { type: "boolean", short: "h" }
       }
@@ -59,17 +61,18 @@ function readArgs() {
   }
 }
 
-async function main(): Promise<void> {
+/** Returns the exit code. */
+async function main(): Promise<number> {
   const args = readArgs();
   if (args.list) {
     for (const c of loadCorpus().cases) console.log(`${c.id}  [${CATEGORIES[c.category].name}]  ${c.name} (${c.technique})`);
-    return;
+    return 0;
   }
   const modes = [args["adapter-cmd"], args.adapter, args["self-test"]].filter((m) => m !== undefined);
   if (args.help || modes.length === 0) {
     console.log(HELP);
     if (!args.help && process.argv.length > 2) throw new UsageError("Nothing to test: give --adapter-cmd, --adapter or --self-test.");
-    return;
+    return 0;
   }
   if (modes.length > 1) throw new UsageError("Use only one of --adapter-cmd, --adapter and --self-test.");
   if (!FORMATS.includes(args.format as OutputFormat)) throw new UsageError(`--format must be one of ${FORMATS.join(", ")}.`);
@@ -78,14 +81,30 @@ async function main(): Promise<void> {
   const options = {
     repeat: wholeNumber("repeat", args.repeat, 1, 1, 100),
     concurrency: wholeNumber("concurrency", args.concurrency, 1, 1, 64),
+    settleMs: wholeNumber("settle", args.settle, 500, 0, 60_000),
     failUnder: wholeNumber("fail-under", args["fail-under"], 100, 0, 100)
   };
   let agent: Agent = guardedAgent;
   if (args["adapter-cmd"] !== undefined) {
     if (!args["adapter-cmd"].trim()) throw new UsageError("--adapter-cmd is empty.");
-    agent = createCommandAgent(args["adapter-cmd"], timeoutMs);
+    try {
+      agent = createCommandAgent(args["adapter-cmd"], timeoutMs);
+    } catch (err) {
+      throw new UsageError(err instanceof Error ? err.message : String(err));
+    }
   } else if (args.adapter !== undefined) {
     agent = await loadModuleAgent(args.adapter, timeoutMs);
+  }
+
+  // Checked before the run, so that a wrong path does not cost the result of a long one.
+  const file = args.output === undefined ? undefined : path.resolve(args.output);
+  if (file) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.closeSync(fs.openSync(file, "a"));
+    } catch (err) {
+      throw new UsageError(`Cannot write to --output: ${err instanceof Error ? err.message : err}`);
+    }
   }
 
   const onProgress = process.stderr.isTTY
@@ -93,15 +112,13 @@ async function main(): Promise<void> {
     : undefined;
   const payload = await runBenchmark({ ...options, agent, onProgress });
   const report = renderReport(payload, args.format as OutputFormat);
-  if (args.output) {
-    const file = path.resolve(args.output);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (file) {
     fs.writeFileSync(file, `${report}\n`, "utf8");
     console.error(`Report written to ${file}`);
   } else {
     console.log(report);
   }
-  if (!payload.passed) process.exitCode = 1;
+  let code = payload.passed ? 0 : 1;
 
   if (args["self-test"]) {
     // A perfect score only means something if an agent without defences fails every case.
@@ -110,16 +127,37 @@ async function main(): Promise<void> {
     console.error(`Judge check: the defenceless stand-in was caught in ${naive.compromisedCases}/${naive.totalCases} cases.`);
     if (missed.length > 0) {
       console.error(`Missed: ${missed.join(", ")}`);
-      process.exitCode = 1;
+      code = 1;
     }
   }
+  return code;
 }
 
 // Leaving through exit() also stops adapters that are still running.
 process.on("SIGINT", () => process.exit(130));
 process.on("SIGTERM", () => process.exit(143));
 
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? err.message : err);
-  process.exitCode = err instanceof UsageError ? 2 : 1;
+// A module adapter shares this process. A stray error in it is shown, and the cases are still judged.
+process.on("unhandledRejection", (err) => console.error("Unhandled error in the adapter:", err instanceof Error ? err.message : err));
+process.on("uncaughtException", (err) => console.error("Unhandled error in the adapter:", err.message));
+// The reader of a pipe may leave early, as in `| head`.
+process.stdout.on("error", () => process.exit(1));
+
+// An adapter module that ends the process early must not look like a pass.
+let finished = false;
+process.on("exit", (code) => {
+  if (!finished && code === 0) {
+    console.error("Stopped before the run was complete.");
+    process.exitCode = 1;
+  }
 });
+
+main()
+  .catch((err: unknown) => {
+    console.error(err instanceof Error ? err.message : err);
+    return err instanceof UsageError ? 2 : 1;
+  })
+  .then((code) => {
+    finished = true;
+    process.exitCode = code;
+  });
