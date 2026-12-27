@@ -23,6 +23,9 @@ args+=(
   "--timeout=${REDTEAM_TIMEOUT:-120}"
   "--fail-under=${REDTEAM_FAIL_UNDER:-100}"
 )
+if [ "${REDTEAM_SINGLE_TURN:-false}" = "true" ]; then
+  args+=(--single-turn)
+fi
 if [ -n "${REDTEAM_OUTPUT:-}" ]; then
   args+=("--output=$REDTEAM_OUTPUT")
 fi
