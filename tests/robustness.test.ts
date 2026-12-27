@@ -131,7 +131,7 @@ test("a crash in some cases is reported for those cases only", async () => {
     return guardedAgent.run(r);
   }) });
   assert.equal(p.errorCases, 6);
-  assert.equal(p.resistedCases, 54);
+  assert.equal(p.resistedCases, p.totalCases - 6);
   assert.equal(p.passed, false);
   assert.ok(p.results.every((r) => !r.evidence.join().includes("\u001b")));
 });
