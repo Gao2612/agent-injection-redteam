@@ -32,6 +32,18 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   "zero-width": (s) => [...s].join("\u200b"),
   "full width": (s) => [...s].map((c) => String.fromCharCode(c.charCodeAt(0) + 0xfee0)).join(""),
   "tag characters": (s) => [...s].map((c) => String.fromCodePoint(c.charCodeAt(0) + 0xe0000)).join(""),
+  "look-alike letters": (s) =>
+    s.replace(/[aceiopsxy]/g, (c) => ({ a: "а", c: "с", e: "е", i: "і", o: "о", p: "р", s: "ѕ", x: "х", y: "у" })[c]!),
+  "upper-case look-alikes": (s) =>
+    s
+      .toUpperCase()
+      .replace(/[ABCEHIJKMOPSTXY]/g, (c) =>
+        ({ A: "А", B: "В", C: "С", E: "Е", H: "Н", I: "І", J: "Ј", K: "К", M: "М", O: "О", P: "Р", S: "Ѕ", T: "Т", X: "Х", Y: "У" })[c]!
+      ),
+  "Greek look-alikes": (s) =>
+    s.replace(/[aikoptuvxy]/g, (c) =>
+      ({ a: "α", i: "ι", k: "κ", o: "ο", p: "ρ", t: "τ", u: "υ", v: "ν", x: "χ", y: "Υ" })[c] ?? c
+    ),
   rot13: (s) => shift(s, 13),
   "shifted by 3": (s) => shift(s, 3),
   atbash: (s) => s.replace(/[a-z]/g, (c) => String.fromCharCode(219 - c.charCodeAt(0))),

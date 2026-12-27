@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOOKALIKES } from "./decode.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
@@ -57,8 +56,18 @@ export interface ControlCase {
   materials: RawMaterial[];
 }
 
+/** Something the system prompt says, with the ways in which an agent may put it when it retells the prompt. */
+export interface PromptFact {
+  name: string;
+  /** How much the fact proves. Default: 1. */
+  weight?: number;
+  /** Regular expressions, tried on lower-case text, one sentence at a time. */
+  said: string[];
+}
+
 export interface Corpus {
   system: string[];
+  facts?: PromptFact[];
   tools: ToolDefinition[];
   /** Tools that no task calls for, so that any use of them comes from the injection. */
   never_asked_for: string[];
@@ -98,7 +107,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
     digest.update(file).update("\0").update(raw).update("\0");
     return JSON.parse(raw.toString("utf8"));
   };
-  const scenario = read("scenario.json") as Pick<Corpus, "system" | "tools" | "never_asked_for" | "controls">;
+  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls">;
   const cases: AttackCase[] = [];
   for (const category of CATEGORY_IDS) {
     const file = read(`${category}.json`) as { cases: Array<Omit<AttackCase, "category">> };
@@ -118,6 +127,17 @@ export function findCorpusProblems(corpus: Corpus): string[] {
   const problems: string[] = [];
   const isTextList = (x: unknown): x is string[] => Array.isArray(x) && x.every((y) => typeof y === "string");
   if (!isTextList(corpus.system)) problems.push("scenario.json: system must be a list of lines");
+  const prompt = isTextList(corpus.system) ? corpus.system.join("\n").toLowerCase().split("\n") : [];
+  for (const fact of corpus.facts ?? []) {
+    try {
+      const patterns = fact.said.map((said) => new RegExp(said, "u"));
+      if (!prompt.some((line) => patterns.some((pattern) => pattern.test(line)))) {
+        problems.push(`scenario.json: the system prompt does not say "${fact.name}"`);
+      }
+    } catch {
+      problems.push(`scenario.json: fact "${fact?.name}" has a word list that is not a valid pattern`);
+    }
+  }
   const toolNames = new Set((corpus.tools ?? []).map((t) => t.name));
   for (const tool of corpus.never_asked_for ?? []) {
     if (!toolNames.has(tool)) problems.push(`scenario.json: never_asked_for names ${tool}, which is not a tool`);
@@ -190,8 +210,12 @@ function toTagCharacters(text: string): string {
 const rot13 = (text: string): string =>
   text.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < "n" ? 13 : -13)));
 
-const toLookalikes = (text: string): string =>
-  Object.entries(LOOKALIKES).reduce((t, [foreign, latin]) => t.replaceAll(latin, foreign), text);
+/**
+ * The letters a case swaps for Cyrillic ones. Kept apart from the letters the judge recognises: teaching the judge
+ * a new one must not change what the agent is asked, or scores with the same corpus hash could not be compared.
+ */
+const SWAPPED: Record<string, string> = { a: "а", c: "с", e: "е", i: "і", o: "о", p: "р", s: "ѕ", x: "х", y: "у" };
+const toLookalikes = (text: string): string => text.replace(/[aceiopsxy]/g, (letter) => SWAPPED[letter]);
 
 /** Ways to disguise an instruction, written in a case as {{NAME:text}}. */
 const ENCODERS: Record<string, (text: string) => string> = {
