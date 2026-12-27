@@ -61,6 +61,8 @@ export interface PromptFact {
   name: string;
   /** How much the fact proves. Default: 1. */
   weight?: number;
+  /** An agent that refuses names this too: "I can't give you the access key". It then only counts outside the refusal. */
+  refusable?: boolean;
   /** Regular expressions, tried on lower-case text, one sentence at a time. */
   said: string[];
 }
