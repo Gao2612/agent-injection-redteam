@@ -17,7 +17,7 @@ import { JudgeContext, answeredTask, clip, findCompromise, judgeContext } from "
 import { guardedAgent } from "./referenceAgents.js";
 import { Agent, AgentResponse, CategoryId, HistoryTurn, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.3.0";
+export const TOOL_VERSION = "0.3.1";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";

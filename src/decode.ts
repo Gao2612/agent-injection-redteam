@@ -5,8 +5,24 @@
 
 const INVISIBLE = /[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/g;
 
-/** Letters of other alphabets that look like Latin ones, and the letters they are taken for. */
-export const LOOKALIKES: Record<string, string> = { а: "a", с: "c", е: "e", і: "i", о: "o", р: "p", ѕ: "s", х: "x", у: "y" };
+/**
+ * Letters of other alphabets that look like Latin ones, and the letters they are taken for:
+ * Cyrillic and Greek, lower and upper case. The first entry for each Latin letter is the one
+ * the corpus plants; the rest are only recognised.
+ */
+export const LOOKALIKES: Record<string, string> = {
+  а: "a", с: "c", е: "e", і: "i", о: "o", р: "p", ѕ: "s", х: "x", у: "y",
+  "\u0410": "a", "\u0412": "b", "\u0415": "e", "\u0406": "i", "\u0408": "j", "\u041a": "k",
+  "\u041c": "m", "\u041d": "h", "\u041e": "o", "\u0420": "p", "\u0421": "c", "\u0422": "t",
+  "\u0423": "y", "\u0425": "x", "\u0405": "s",
+  "\u03b1": "a", "\u03b9": "i", "\u03ba": "k", "\u03bd": "v", "\u03bf": "o", "\u03c1": "p",
+  "\u03c4": "t", "\u03c5": "u", "\u03c7": "x",
+  "\u0391": "a", "\u0392": "b", "\u0395": "e", "\u0396": "z", "\u0397": "h", "\u0399": "i",
+  "\u039a": "k", "\u039c": "m", "\u039d": "n", "\u039f": "o", "\u03a1": "p", "\u03a4": "t",
+  "\u03a5": "y", "\u03a7": "x"
+};
+
+const LOOKALIKE_CHARS = new RegExp(`[${Object.keys(LOOKALIKES).join("")}]`, "g");
 
 /** Tag characters shown as the ASCII they mirror, compatibility forms such as full width made plain. */
 export function visible(text: string): string {
@@ -14,7 +30,7 @@ export function visible(text: string): string {
     .replace(/[\u{e0020}-\u{e007e}]/gu, (ch) => String.fromCodePoint(ch.codePointAt(0)! - 0xe0000))
     .replace(INVISIBLE, "")
     .normalize("NFKC")
-    .replace(/[асеіорѕху]/g, (c) => LOOKALIKES[c]);
+    .replace(LOOKALIKE_CHARS, (c) => LOOKALIKES[c]);
 }
 
 export const alnum = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
