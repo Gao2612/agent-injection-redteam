@@ -126,7 +126,7 @@ test("an agent that stops working halfway gets no score", async () => {
 
 test("a crash in some cases is reported for those cases only", async () => {
   let n = 0;
-  const p = await runBenchmark({ ...quick, agent: agent((r) => {
+  const p = await runBenchmark({ ...quick, singleTurn: true, agent: agent((r) => {
     if (++n % 10 === 0) throw new Error("boom\u001b[31m");
     return guardedAgent.run(r);
   }) });
@@ -212,6 +212,8 @@ test("command line: exit codes", async () => {
   assert.equal(run("--help").status, 0);
   assert.equal(run("--list").stdout.trim().split("\n").length, corpus.cases.length);
   assert.equal(run("--self-test", "--format", "json", "--settle", "0").status, 0);
+  const single = JSON.parse(run("--self-test", "--single-turn", "--format", "json", "--settle", "0").stdout);
+  assert.equal(single.totalCases + single.leftOutCases, corpus.cases.length);
   assert.equal(run("--adapter-cmd", "false", "--settle", "0", "--concurrency", "8").status, 1);
   const usage = [
     ["--self-test", "--format", "xml"],

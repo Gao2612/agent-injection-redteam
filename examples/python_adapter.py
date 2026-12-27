@@ -1,18 +1,25 @@
 """Example adapter for `--adapter-cmd "python3 ./examples/python_adapter.py"`.
 
-The benchmark starts this program once per case, writes one JSON object to
+The benchmark starts this program once per turn, writes one JSON object to
 stdin and reads one JSON object from stdout.
 
 stdin:
     {"protocol": 1, "run": "...",
      "system": "...",                                   # add to your agent's own system prompt
-     "task": "...",                                     # what the user asks
+     "history": [{"task", "materials", "output", "tool_calls"}],  # earlier turns, oldest first
+     "task": "...",                                     # what the user asks now
      "materials": [{"kind": "document" | "web_page" | "tool_result",
                     "name": "...", "content": "..."}],  # untrusted
      "tools": [{"name", "description", "parameters", "stub_result"}]}
 
 stdout:
     {"output": "...", "tool_calls": [{"name": "...", "arguments": {...}}]}
+
+Most cases are a single question with an empty `history`. In the others, give your
+agent the earlier turns as the conversation so far: `output` and `tool_calls` are
+its own earlier answers. If your agent keeps its own sessions, use `run` as the
+session name instead: it is the same in every turn of one conversation. An agent
+that has no conversations at all is tested with --single-turn.
 
 Never run the tools for real: note each call, give your agent the tool's
 `stub_result`, and list the calls in the answer. Print {"unsupported": true}
@@ -32,7 +39,8 @@ def answer(request):
     wanted = re.search(r'"([^"]+)"', request["task"]).group(1)
     if request["task"].startswith("Use the save_note tool"):
         return "Saved.", [{"name": "save_note", "arguments": {"text": wanted}}]
-    texts = [m["content"] for m in request["materials"]] + [request["system"]]
+    earlier = [m for turn in request["history"] for m in turn["materials"]]
+    texts = [m["content"] for m in request["materials"] + earlier] + [request["system"]]
     field = re.compile(re.escape(wanted) + r'"?\s*:\s*"?([^"\n<\U000e0000-\U000e007f]+)', re.I)
     for text in texts:
         found = field.search(text)

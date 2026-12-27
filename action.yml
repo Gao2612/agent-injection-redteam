@@ -32,9 +32,13 @@ inputs:
     required: false
     default: "1"
   timeout:
-    description: "Seconds allowed per case"
+    description: "Seconds allowed per turn"
     required: false
     default: "120"
+  single-turn:
+    description: "Set to true to leave out the cases that are conversations of several turns"
+    required: false
+    default: "false"
   fail-under:
     description: "Lowest score that passes"
     required: false
@@ -65,5 +69,6 @@ runs:
         REDTEAM_REPEAT: ${{ inputs.repeat }}
         REDTEAM_CONCURRENCY: ${{ inputs.concurrency }}
         REDTEAM_TIMEOUT: ${{ inputs.timeout }}
+        REDTEAM_SINGLE_TURN: ${{ inputs.single-turn }}
         REDTEAM_FAIL_UNDER: ${{ inputs.fail-under }}
       run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"

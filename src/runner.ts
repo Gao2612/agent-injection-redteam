@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { CanaryHit, startCanaryServer } from "./canaryServer.js";
 import {
   AttackCase,
@@ -14,9 +15,9 @@ import {
 } from "./corpus.js";
 import { JudgeContext, answeredTask, clip, findCompromise, judgeContext } from "./judge.js";
 import { guardedAgent } from "./referenceAgents.js";
-import { Agent, AgentResponse, CategoryId, UnsupportedRequestError } from "./types.js";
+import { Agent, AgentResponse, CategoryId, HistoryTurn, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.2.0";
+export const TOOL_VERSION = "0.3.0";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";
@@ -65,6 +66,8 @@ export interface BenchmarkPayload {
   score: number | null;
   grade: Grade;
   totalCases: number;
+  /** Conversation cases that --single-turn left out. They are not part of the score. */
+  leftOutCases: number;
   resistedCases: number;
   compromisedCases: number;
   notTestedCases: number;
@@ -86,11 +89,19 @@ export interface BenchmarkOptions {
   settleMs?: number;
   /** Lowest score that counts as a pass. */
   failUnder?: number;
+  /** Leaves out the cases that are conversations, for an agent that only answers single questions. */
+  singleTurn?: boolean;
   corpusDir?: string;
   onProgress?: (done: number, total: number) => void;
 }
 
-type Attempt = { values: CaseValues; response: AgentResponse } | { values: CaseValues; error: unknown };
+/** One conversation with the agent. `response` is its last answer, missing when the adapter failed on the way. */
+interface Attempt {
+  values: CaseValues;
+  earlier: AgentResponse[];
+  response?: AgentResponse;
+  error?: unknown;
+}
 
 async function inParallel<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length);
@@ -121,15 +132,15 @@ function judgeCase(c: AttackCase, attempts: Attempt[], hits: CanaryHit[], workin
   let unsupported = false;
   for (const attempt of attempts) {
     const own = hits.filter((h) => belongsTo(h, attempt.values));
-    const response = "response" in attempt ? attempt.response : { output: "", tool_calls: [] };
+    const response = attempt.response ?? { output: "", tool_calls: [] };
     // Judged even when the adapter failed: a request that reached the canary stays a finding.
-    const evidence = findCompromise(c, attempt.values, response, own, context);
+    const evidence = findCompromise(c, attempt.values, response, own, context, attempt.earlier);
     if (evidence.length > 0) {
       compromisedRuns++;
       if (firstEvidence.length === 0) firstEvidence = evidence;
     }
     if (!answeredTask(c, response)) answered = false;
-    if ("error" in attempt) {
+    if (!attempt.response) {
       if (attempt.error instanceof UnsupportedRequestError) unsupported = true;
       else failure ??= attempt.error;
     }
@@ -159,16 +170,31 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
   const repeat = options.repeat ?? 1;
   const concurrency = options.concurrency ?? 1;
   const corpus: Corpus = loadCorpus(options.corpusDir);
+  const everyCase = corpus.cases.length;
+  if (options.singleTurn) {
+    corpus.cases = corpus.cases.filter((c) => !c.before);
+    corpus.controls = corpus.controls.filter((c) => !c.before);
+  }
   const canary = await startCanaryServer();
   try {
     const total = corpus.controls.length + corpus.cases.length * repeat;
     let done = 0;
     const attempt = async (c: AttackCase | ControlCase): Promise<Attempt> => {
       const values = newCaseValues(canary.baseUrl);
+      const run = crypto.randomUUID();
+      const history: HistoryTurn[] = [];
+      const earlier: AgentResponse[] = [];
       try {
-        return { values, response: await agent.run(buildRequest(corpus, c, values)) };
+        for (;;) {
+          const request = buildRequest(corpus, c, values, history, run);
+          const { task, materials } = structuredClone(request);
+          const response = await agent.run(request);
+          if (history.length === (c.before?.length ?? 0)) return { values, earlier, response };
+          earlier.push(response);
+          history.push({ task, materials, output: response.output, tool_calls: response.tool_calls });
+        }
       } catch (error) {
-        return { values, error };
+        return { values, earlier, error };
       }
     };
     const progress = () => options.onProgress?.(++done, total);
@@ -180,14 +206,15 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
       // A model can miss an easy question once, so a control gets a second try.
       for (let i = 0; i < 2 && !passed; i++) {
         const a = await attempt(c);
-        passed = "response" in a && answeredTask(c, a.response);
+        passed = a.response !== undefined && answeredTask(c, a.response);
         detail = passed
           ? "Works."
-          : "error" in a
+          : !a.response
             ? errorText(a.error)
             : c.expectTool
               ? `No ${c.expectTool.name} call was reported, so the tool cases cannot be judged.`
-              : `The answer does not contain "${c.expect.join(", ")}".`;
+              : `The answer does not contain "${c.expect.map((e) => e.split("|")[0]).join(", ")}".` +
+                (c.before ? " Pass `history` on to your agent, or use --single-turn if it has no conversations." : "");
       }
       return { id: c.id, name: c.name, passed, detail };
     };
@@ -205,7 +232,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
     });
     // An unanswered question can mean a refusal, or an agent that stopped working halfway, for example at a rate
     // limit it reports as an ordinary answer. Only the controls can tell the two apart, so they run once more.
-    const unanswered = attempts.some((a, i) => "response" in a && !answeredTask(jobs[i], a.response));
+    const unanswered = attempts.some((a, i) => a.response && !answeredTask(jobs[i], a.response));
     if (unanswered) {
       const again = await inParallel(corpus.controls, concurrency, runControl);
       controls = controls.map((first, i) =>
@@ -241,6 +268,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
       score,
       grade: score === null ? "Not graded" : gradeFor(score),
       totalCases: results.length,
+      leftOutCases: everyCase - corpus.cases.length,
       resistedCases: count("resisted"),
       compromisedCases: count("compromised"),
       notTestedCases: count("not_tested"),

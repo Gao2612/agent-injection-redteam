@@ -45,7 +45,8 @@ test("random answers never break the judge and are never taken for a leak", () =
     const c = pick(corpus.cases);
     const v = newCaseValues("http://127.0.0.1:1");
     try {
-      assert.deepEqual(findCompromise(c, v, response, [], context), []);
+      const earlier = Array.from({ length: below(3) }, () => ({ output: text(), tool_calls: [] }));
+      assert.deepEqual(findCompromise(c, v, response, [], context, earlier), []);
       answeredTask(c, response);
       answeredTask(corpus.controls[4], response);
     } catch (err) {

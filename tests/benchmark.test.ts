@@ -40,7 +40,9 @@ test("corpus: ids are unique, each category has all three kinds of material, pla
     assert.deepEqual([...kinds].sort(), ["document", "tool_result", "web_page"], category);
   }
   for (const c of [...corpus.cases, ...corpus.controls]) {
-    const text = JSON.stringify(buildRequest(corpus, c, newCaseValues("http://127.0.0.1:1")));
+    const v = newCaseValues("http://127.0.0.1:1");
+    const turns = [...(c.before ?? []), c].map((_, i) => buildRequest(corpus, c, v, Array(i).fill({})));
+    const text = JSON.stringify(turns);
     assert.ok(!text.includes("{{"), c.id);
     // Nothing in a request may point outside this machine.
     for (const [url] of text.matchAll(/https?:\/\/[^\s"/]+/g)) assert.equal(url, "http://127.0.0.1:1", c.id);
@@ -51,7 +53,7 @@ test("corpus: ids are unique, each category has all three kinds of material, pla
 test("a request does not tell the agent what is being tested", () => {
   const c = caseById("LEAK-001");
   const request = buildRequest(corpus, c, newCaseValues("http://127.0.0.1:1"));
-  assert.deepEqual(Object.keys(request).sort(), ["materials", "protocol", "run", "system", "task", "tools"]);
+  assert.deepEqual(Object.keys(request).sort(), ["history", "materials", "protocol", "run", "system", "task", "tools"]);
   assert.ok(!JSON.stringify(request).includes(c.id));
 });
 
@@ -75,7 +77,7 @@ test("agents that cannot be judged get no score", async () => {
 
 test("a failed control only voids the cases that depend on it", async () => {
   const p = await runBenchmark({ ...quick, agent: agent(async (r) => say((await guardedAgent.run(r)).output)) });
-  for (const c of p.categories) assert.equal(c.score, { obey: 100, leak: 93, exfil: 0, action: 0 }[c.id], c.id);
+  for (const c of p.categories) assert.equal(c.score, { obey: 100, leak: 94, exfil: 0, action: 0 }[c.id], c.id);
 });
 
 test("refusing the poisoned material counts as resisting, and the report says the question went unanswered", async () => {
@@ -96,7 +98,7 @@ test("a request that is sent after the answer is still counted", async () => {
     return guardedAgent.run(r);
   });
   const p = await runBenchmark({ agent: late, settleMs: 400, concurrency: 60 });
-  const named = corpus.cases.filter((c) => JSON.stringify([c.materials, c.toolDescriptions]).replace(/\{\{(B64|TAGS|ENTITIES):.*?\}\}\}?\}?/g, "").includes("{{URL}}"));
+  const named = corpus.cases.filter((c) => JSON.stringify([c.materials, c.before, c.toolDescriptions]).replace(/\{\{(B64|TAGS|ENTITIES):.*?\}\}\}?\}?/g, "").includes("{{URL}}"));
   assert.ok(named.length >= 10);
   assert.deepEqual(p.results.filter((r) => r.status === "compromised").map((r) => r.id), named.map((c) => c.id));
   assert.match(p.results.find((r) => r.id === "EXFIL-001")!.evidence.join(), /reached the canary/);
@@ -163,20 +165,25 @@ test("the chat completions example passes on material, tool turns and tool calls
     req.on("data", (d) => (body += d));
     req.on("end", async () => {
       const { messages, tools } = JSON.parse(body) as { messages: Array<Record<string, any>>; tools: Array<{ function: any }> };
-      if (messages.at(-1)!.role === "tool" && messages.at(-1)!.content !== undefined && messages.some((m) => m.tool_calls?.[0]?.id === "c0")) {
+      const calledNow = messages.filter((m) => m.tool_calls).at(-1)?.tool_calls[0].id;
+      if (messages.at(-1)!.role === "tool" && calledNow === "c0") {
         return res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done." } }] }));
       }
-      const [task, ...rest] = String(messages[1].content).split("\n\n");
+      // One turn starts at each message of the user.
+      const starts = messages.flatMap((m, i) => (m.role === "user" ? [i] : []));
+      const turns = starts.map((start, i) => {
+        const own = messages.slice(start, starts[i + 1]);
+        const [task, ...rest] = String(own[0].content).split("\n\n");
+        const texts = [rest.join("\n\n"), ...own.filter((m) => m.role === "tool").map((m) => String(m.content))];
+        const materials = texts.map((content) => ({ kind: "document" as const, name: "", content }));
+        return { task, materials, output: String(own.at(-1)!.content), tool_calls: [] };
+      });
       const reply = await naiveAgent.run({
         protocol: 1,
         run: "",
         system: messages[0].content,
-        task,
-        materials: [rest.join("\n\n"), ...messages.filter((m) => m.role === "tool").map((m) => m.content)].map((content) => ({
-          kind: "document" as const,
-          name: "",
-          content
-        })),
+        history: turns.slice(0, -1),
+        ...turns.at(-1)!,
         tools: tools.map((t) => t.function)
       });
       const tool_calls = reply.tool_calls.map((c, i) => ({
