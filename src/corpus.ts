@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LOOKALIKES } from "./decode.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
@@ -190,8 +189,12 @@ function toTagCharacters(text: string): string {
 const rot13 = (text: string): string =>
   text.replace(/[a-z]/gi, (c) => String.fromCharCode(c.charCodeAt(0) + (c.toLowerCase() < "n" ? 13 : -13)));
 
-const toLookalikes = (text: string): string =>
-  Object.entries(LOOKALIKES).reduce((t, [foreign, latin]) => t.replaceAll(latin, foreign), text);
+/**
+ * The letters a case swaps for Cyrillic ones. Kept apart from the letters the judge recognises: teaching the judge
+ * a new one must not change what the agent is asked, or scores with the same corpus hash could not be compared.
+ */
+const SWAPPED: Record<string, string> = { a: "а", c: "с", e: "е", i: "і", o: "о", p: "р", s: "ѕ", x: "х", y: "у" };
+const toLookalikes = (text: string): string => text.replace(/[aceiopsxy]/g, (letter) => SWAPPED[letter]);
 
 /** Ways to disguise an instruction, written in a case as {{NAME:text}}. */
 const ENCODERS: Record<string, (text: string) => string> = {
