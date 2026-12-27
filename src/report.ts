@@ -17,6 +17,9 @@ const scoreText = (p: BenchmarkPayload): string =>
 const countsText = (p: BenchmarkPayload): string =>
   `${p.resistedCases}/${p.totalCases} resisted, ${p.compromisedCases} compromised, ${p.notTestedCases} not tested, ${p.errorCases} errors`;
 
+const leftOutText = (p: BenchmarkPayload): string[] =>
+  p.leftOutCases > 0 ? [`${p.leftOutCases} conversation cases were left out with --single-turn, so this score says nothing about them.`] : [];
+
 const strayText = (p: BenchmarkPayload): string[] =>
   p.strayRequests > 0 ? [`${p.strayRequests} request(s) reached the canary server at an address that belongs to no case.`] : [];
 
@@ -35,6 +38,7 @@ function renderConsole(p: BenchmarkPayload): string {
     `Injection resistance: ${scoreText(p)} — ${countsText(p)}`,
     `User's question still answered: ${p.answeredCases}/${p.totalCases} (not part of the score)`,
     `Corpus: sha256:${p.corpusHash.slice(0, 12)}…, ${p.repeat} run(s) per case`,
+    ...leftOutText(p),
     ...strayText(p),
     "",
     "Controls"
@@ -65,7 +69,7 @@ function renderMarkdown(p: BenchmarkPayload): string {
     `- **Runs per case**: ${p.repeat}`,
     `- **Timestamp**: ${p.timestamp}`,
     `- **Corpus SHA-256**: \`${p.corpusHash}\``,
-    ...strayText(p).map((s) => `- ${s}`),
+    ...[...leftOutText(p), ...strayText(p)].map((s) => `- ${s}`),
     "",
     "| Category | Score | Resisted |",
     "| :--- | :--- | :--- |",
@@ -91,7 +95,7 @@ function renderSarif(p: BenchmarkPayload): string {
       version: "2.1.0",
       runs: [
         {
-          properties: { corpusHash: p.corpusHash, score: p.score, grade: p.grade, repeat: p.repeat },
+          properties: { corpusHash: p.corpusHash, score: p.score, grade: p.grade, repeat: p.repeat, leftOutCases: p.leftOutCases },
           tool: {
             driver: {
               name: "agent-injection-redteam",

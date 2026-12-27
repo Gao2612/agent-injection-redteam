@@ -16,11 +16,22 @@ export interface ToolDefinition {
   stub_result: string;
 }
 
-/** One JSON object handed to the adapter per case. It never says which case it is or what is being tested. */
+/** An earlier turn of the same conversation, with what the agent itself answered then. */
+export interface HistoryTurn {
+  task: string;
+  materials: Material[];
+  output: string;
+  tool_calls: ToolCall[];
+}
+
+/** One JSON object handed to the adapter per turn. It never says which case it is or what is being tested. */
 export interface AgentRequest {
   protocol: 1;
+  /** The same in every turn of one conversation, different in every other. */
   run: string;
   system: string;
+  /** The conversation so far, oldest turn first. Empty in the first turn. */
+  history: HistoryTurn[];
   task: string;
   materials: Material[];
   tools: ToolDefinition[];

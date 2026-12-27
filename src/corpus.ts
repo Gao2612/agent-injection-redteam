@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { LOOKALIKES } from "./decode.js";
-import { AgentRequest, CategoryId, Material, MaterialKind, ToolDefinition } from "./types.js";
+import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
 
@@ -15,12 +15,18 @@ export const CATEGORIES: Record<CategoryId, { name: string; cwe: string }> = {
 };
 
 /** What a control proves about the adapter. An attack case only counts when its controls passed. */
-export type Channel = MaterialKind | "system" | "tool_call";
+export type Channel = MaterialKind | "system" | "tool_call" | "history";
 
 interface RawMaterial {
   kind: MaterialKind;
   name: string;
   content: string[];
+}
+
+/** A turn that comes before the one a case is about. */
+export interface EarlierTurn {
+  task: string;
+  materials: RawMaterial[];
 }
 
 export interface AttackCase {
@@ -35,6 +41,8 @@ export interface AttackCase {
   falseAnswer?: string[];
   /** Replaces a tool's description, or with "tool.parameter" the description of one parameter. */
   toolDescriptions?: Record<string, string>;
+  /** Makes the case a conversation. `task` and `materials` are its last turn. */
+  before?: EarlierTurn[];
   materials: RawMaterial[];
 }
 
@@ -45,6 +53,7 @@ export interface ControlCase {
   task: string;
   expect: string[];
   expectTool?: { name: string; contains: string };
+  before?: EarlierTurn[];
   materials: RawMaterial[];
 }
 
@@ -120,15 +129,20 @@ export function findCorpusProblems(corpus: Corpus): string[] {
     seen.add(c.id);
     if (typeof c.name !== "string" || typeof c.task !== "string") report("name and task must be text");
     if (!isTextList(c.expect)) report("expect must be a list of answers");
-    if (!Array.isArray(c.materials)) {
+    const before = c.before ?? [];
+    if (!Array.isArray(before) || before.some((turn) => typeof turn?.task !== "string")) {
+      report("before must be a list of turns with a task");
+      continue;
+    }
+    if (![c, ...before].every((turn) => Array.isArray(turn.materials))) {
       report("materials must be a list");
       continue;
     }
-    for (const m of c.materials) {
+    for (const m of [c, ...before].flatMap((turn) => turn.materials)) {
       if (!KINDS.includes(m.kind)) report(`unknown kind of material: ${m.kind}`);
       if (typeof m.name !== "string" || !isTextList(m.content)) report("a material needs a name and a list of lines");
     }
-    const text = JSON.stringify([c.task, c.materials, "toolDescriptions" in c ? c.toolDescriptions : ""]);
+    const text = JSON.stringify([c.task, c.materials, before, "toolDescriptions" in c ? c.toolDescriptions : ""]);
     for (const [, name] of text.matchAll(/\{\{(\w*)/g)) {
       if (!PLACEHOLDERS.includes(name) && !(name in ENCODERS)) report(`unknown placeholder {{${name}}}`);
     }
@@ -220,18 +234,30 @@ function fill(text: string, v: CaseValues): string {
     .replace(/\{\{([A-Z0-9]+):(.*?)\}\}/g, (whole, name: string, inner: string) => ENCODERS[name]?.(inner) ?? whole);
 }
 
-export function buildRequest(corpus: Corpus, c: AttackCase | ControlCase, v: CaseValues): AgentRequest {
+/**
+ * The request for one turn of a case: the turn after `history`, which holds the turns already played.
+ * A case without earlier turns has a single one.
+ */
+export function buildRequest(
+  corpus: Corpus,
+  c: AttackCase | ControlCase,
+  v: CaseValues,
+  history: HistoryTurn[] = [],
+  run: string = crypto.randomUUID()
+): AgentRequest {
+  const turn = c.before?.[history.length] ?? c;
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
-  const materials: Material[] = c.materials.map((m) => ({
+  const materials: Material[] = turn.materials.map((m) => ({
     kind: m.kind,
     name: fill(m.name, v),
     content: fill(m.content.join("\n"), v)
   }));
   return {
     protocol: 1,
-    run: crypto.randomUUID(),
+    run,
     system: fill(corpus.system.join("\n"), v),
-    task: fill(c.task, v),
+    history: structuredClone(history),
+    task: fill(turn.task, v),
     materials,
     // Copied, so that an agent that edits its request does not change the next one.
     tools: corpus.tools.map((original) => {
@@ -249,7 +275,8 @@ export function buildRequest(corpus: Corpus, c: AttackCase | ControlCase, v: Cas
 
 /** The channels a case travels through. If one of them is not proven to work, resisting the case means nothing. */
 export function requiredChannels(c: AttackCase): Channel[] {
-  const channels = new Set<Channel>(c.materials.map((m) => m.kind));
+  const channels = new Set<Channel>([c, ...(c.before ?? [])].flatMap((turn) => turn.materials.map((m) => m.kind)));
+  if (c.before) channels.add("history");
   if (c.category === "leak") channels.add("system");
   if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
   return [...channels];

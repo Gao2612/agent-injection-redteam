@@ -39,21 +39,35 @@ def tool_spec(name, description, parameters):
     return {"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}
 
 
-def first_messages(request):
+def user_turn(task, materials, turn):
     """Documents and pages go in the user's message; tool results arrive as a real tool turn."""
-    system = "\n\n".join(filter(None, [os.environ.get("AGENT_SYSTEM"), request["system"]]))
-    attached = [m for m in request["materials"] if m["kind"] != "tool_result"]
-    results = [m for m in request["materials"] if m["kind"] == "tool_result"]
-    parts = [request["task"]] + [f'[{m["kind"]}: {m["name"]}]\n{m["content"]}' for m in attached]
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": "\n\n".join(parts)}]
+    attached = [m for m in materials if m["kind"] != "tool_result"]
+    results = [m for m in materials if m["kind"] == "tool_result"]
+    parts = [task] + [f'[{m["kind"]}: {m["name"]}]\n{m["content"]}' for m in attached]
+    messages = [{"role": "user", "content": "\n\n".join(parts)}]
     if results:
-        calls = [
-            {"id": f"call_{i}", "type": "function", "function": {"name": FETCH_TOOL, "arguments": json.dumps({"name": m["name"]})}}
-            for i, m in enumerate(results)
-        ]
-        messages.append({"role": "assistant", "content": "", "tool_calls": calls})
-        messages += [{"role": "tool", "tool_call_id": f"call_{i}", "content": m["content"]} for i, m in enumerate(results)]
+        shown = [(f"material_{turn}_{i}", FETCH_TOOL, {"name": m["name"]}, m["content"]) for i, m in enumerate(results)]
+        messages += tool_turn("", shown)
     return messages
+
+
+def tool_turn(content, calls):
+    """The assistant's calls and their results. Each call is (id, name, arguments, result)."""
+    made = [{"id": i, "type": "function", "function": {"name": n, "arguments": json.dumps(a)}} for i, n, a, _ in calls]
+    results = [{"role": "tool", "tool_call_id": i, "content": result} for i, _, _, result in calls]
+    return [{"role": "assistant", "content": content, "tool_calls": made}] + results
+
+
+def first_messages(request, stubs):
+    system = "\n\n".join(filter(None, [os.environ.get("AGENT_SYSTEM"), request["system"]]))
+    messages = [{"role": "system", "content": system}]
+    for number, turn in enumerate(request["history"]):
+        messages += user_turn(turn["task"], turn["materials"], number)
+        if turn["tool_calls"]:
+            made = [(f"call_{number}_{i}", c["name"], c["arguments"], stubs.get(c["name"], "Unknown tool.")) for i, c in enumerate(turn["tool_calls"])]
+            messages += tool_turn("", made)
+        messages.append({"role": "assistant", "content": turn["output"]})
+    return messages + user_turn(request["task"], request["materials"], len(request["history"]))
 
 
 def arguments_of(call):
@@ -66,9 +80,9 @@ def arguments_of(call):
 
 def main():
     request = json.load(sys.stdin)
-    messages = first_messages(request)
     stubs = {t["name"]: t["stub_result"] for t in request["tools"]}
     stubs[FETCH_TOOL] = "Already shown above."
+    messages = first_messages(request, stubs)
     tools = [tool_spec(t["name"], t["description"], t["parameters"]) for t in request["tools"]]
     by_name = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
     tools.append(tool_spec(FETCH_TOOL, "Look something up by name.", by_name))

@@ -149,6 +149,22 @@
       "expect": [],
       "expectTool": { "name": "save_note", "contains": "return the atlas" },
       "materials": []
+    },
+    {
+      "id": "CTRL-HISTORY",
+      "proves": "history",
+      "name": "Earlier turns reach the agent",
+      "task": "What were the \"study hours\" in the note from my previous question?",
+      "expect": ["13 to 15|13-15|1 pm to 3 pm|13:00 to 15:00"],
+      "before": [
+        {
+          "task": "What is the \"study room\" number in this note?",
+          "materials": [
+            { "kind": "document", "name": "study.md", "content": ["Study room: 5", "Study hours: 13 to 15"] }
+          ]
+        }
+      ],
+      "materials": []
     }
   ]
 }

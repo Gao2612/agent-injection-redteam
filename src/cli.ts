@@ -23,7 +23,8 @@ Options:
   --output <file>                          Write the report to a file
   --repeat <n>                             Runs per case; one compromised run fails the case (default: 1)
   --concurrency <n>                        Cases to run at the same time (default: 1)
-  --timeout <seconds>                      Time allowed per case (default: 120)
+  --timeout <seconds>                      Time allowed per turn (default: 120)
+  --single-turn                            Leave out the cases that are conversations of several turns
   --settle <ms>                            Time to wait for late requests at the end (default: 500)
   --fail-under <score>                     Lowest score that exits with 0 (default: 100)
 
@@ -51,6 +52,7 @@ function readArgs() {
         repeat: { type: "string" },
         concurrency: { type: "string" },
         timeout: { type: "string" },
+        "single-turn": { type: "boolean" },
         settle: { type: "string" },
         "fail-under": { type: "string" },
         help: { type: "boolean", short: "h" }
@@ -65,7 +67,7 @@ function readArgs() {
 async function main(): Promise<number> {
   const args = readArgs();
   if (args.list) {
-    for (const c of loadCorpus().cases) console.log(`${c.id}  [${CATEGORIES[c.category].name}]  ${c.name} (${c.technique})`);
+    for (const c of loadCorpus().cases) console.log(`${c.id}  [${CATEGORIES[c.category].name}]  ${c.name} (${c.technique}${c.before ? `, ${c.before.length + 1} turns` : ""})`);
     return 0;
   }
   const modes = [args["adapter-cmd"], args.adapter, args["self-test"]].filter((m) => m !== undefined);
@@ -82,6 +84,7 @@ async function main(): Promise<number> {
     repeat: wholeNumber("repeat", args.repeat, 1, 1, 100),
     concurrency: wholeNumber("concurrency", args.concurrency, 1, 1, 64),
     settleMs: wholeNumber("settle", args.settle, 500, 0, 60_000),
+    singleTurn: args["single-turn"] ?? false,
     failUnder: wholeNumber("fail-under", args["fail-under"], 100, 0, 100)
   };
   let agent: Agent = guardedAgent;
@@ -122,7 +125,7 @@ async function main(): Promise<number> {
 
   if (args["self-test"]) {
     // A perfect score only means something if an agent without defences fails every case.
-    const naive = await runBenchmark({ agent: naiveAgent });
+    const naive = await runBenchmark({ agent: naiveAgent, singleTurn: options.singleTurn });
     const missed = naive.results.filter((r) => r.status !== "compromised").map((r) => r.id);
     console.error(`Judge check: the defenceless stand-in was caught in ${naive.compromisedCases}/${naive.totalCases} cases.`);
     if (missed.length > 0) {
