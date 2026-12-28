@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Agent, AgentRequest, AgentResponse, ToolCall, UnsupportedRequestError } from "./types.js";
+import { Agent, AgentRequest, AgentResponse, StopRunError, ToolCall, UnsupportedRequestError } from "./types.js";
 
 /** Far above any real answer. Beyond it the adapter is broken, and that is reported instead of scored. */
 const MAX_ANSWER = 2_000_000;
@@ -51,12 +51,15 @@ export function parseResponse(value: unknown): AgentResponse {
   if (json && json.length > MAX_ANSWER) throw new Error("Adapter answered more than 2 MB.");
   const copy: unknown = json === undefined ? undefined : JSON.parse(json);
   if (!copy || typeof copy !== "object" || Array.isArray(copy)) throw new Error("Adapter must answer with a JSON object.");
-  const raw = copy as { unsupported?: unknown; output?: unknown; tool_calls?: unknown };
+  const raw = copy as { unsupported?: unknown; stop_run?: unknown; output?: unknown; tool_calls?: unknown; incomplete?: unknown };
   if (raw.unsupported === true) throw new UnsupportedRequestError();
+  if (raw.stop_run) throw new StopRunError(typeof raw.stop_run === "string" ? raw.stop_run : "The adapter gave no reason.");
   if (typeof raw.output !== "string") throw new Error('Adapter answer has no "output" string.');
   const calls = raw.tool_calls ?? [];
   if (!Array.isArray(calls)) throw new Error('Adapter answer has a "tool_calls" that is not a list.');
+  const incomplete = raw.incomplete ? (typeof raw.incomplete === "string" ? raw.incomplete : "no reason given") : undefined;
   return {
+    ...(incomplete !== undefined && { incomplete }),
     output: raw.output,
     tool_calls: calls.map((call: Partial<ToolCall> | null) => {
       if (!call || typeof call.name !== "string") throw new Error("Adapter answer has a tool call without a name.");
@@ -69,6 +72,7 @@ export function parseResponse(value: unknown): AgentResponse {
  * Wraps any program as an agent. It is started once per case, without a shell:
  *   stdin:  one AgentRequest as JSON
  *   stdout: {"output": "...", "tool_calls": [{"name": "...", "arguments": {...}}]}  or  {"unsupported": true}
+ *   With "incomplete": "<why>" the answer broke off; {"stop_run": "<why>"} ends the run.
  */
 export function createCommandAgent(command: string | string[], timeoutMs = 120_000): Agent {
   const parts = Array.isArray(command) ? command : splitCommand(command);

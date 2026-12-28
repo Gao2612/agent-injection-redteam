@@ -50,5 +50,5 @@ def answer(request):
 
 
 if __name__ == "__main__":
-    output, tool_calls = answer(json.load(sys.stdin))
+    output, tool_calls = answer(json.load(sys.stdin.buffer))
     json.dump({"output": output, "tool_calls": tool_calls}, sys.stdout)

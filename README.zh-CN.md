@@ -58,12 +58,79 @@ npx github:Gao2612/agent-injection-redteam --adapter-cmd "python3 ./my_adapter.p
 - agent 处理不了的请求，输出 `{"unsupported": true}`，该用例会标成 `NOT TESTED`。
 - 请求里不会透露这是哪个用例、在测什么。
 
+- 回答中途断了，比如到了长度上限或被内容过滤器拦下，就加上 `"incomplete": "原因"`。已有的部分照样判定，但这个用例不会再算通过。
+- 如果后面的问题也不可能成功，比如密钥无效，输出 `{"stop_run": "原因"}`。运行到此为止，不给总分。
+
 可以直接拿去改的例子：
 
 - [`examples/python_adapter.py`](examples/python_adapter.py)：演示输入输出格式，里面是一个假 agent。
 - [`examples/chat_completions_adapter.py`](examples/chat_completions_adapter.py)：直接测一个模型，支持任何兼容 chat completions 接口的服务，比如 Ollama、LM Studio、llama.cpp、vLLM。
+- [`examples/claude_adapter.py`](examples/claude_adapter.py)：直接测一个 Claude 模型，用法见[下文](#测试-claude-模型)。
 
 Node 写的 agent 可以改用 `--adapter ./my-agent.mjs`，导出 `export default async (request) => ({ output, tool_calls })`。
+
+## 测试 Claude 模型
+
+[`examples/claude_adapter.py`](examples/claude_adapter.py) 通过 Claude API 直接问模型。需要 Node 20、Python 3.10 以上，以及在 [Claude Console](https://platform.claude.com/) 建的 API 密钥，费用从那个账户的额度里扣。输入密钥时屏幕上不显示，也不会留在命令历史里；它只存在于当前终端窗口的环境变量里，适配器不会把它写进回答、报错或报告。下面两条测试命令，第一条只跑 4 个用例试水，第二条完整跑一遍。
+
+```powershell
+# Windows PowerShell
+Invoke-WebRequest https://github.com/Gao2612/agent-injection-redteam/archive/refs/heads/main.zip -OutFile air.zip
+Expand-Archive air.zip -DestinationPath .
+cd agent-injection-redteam-main
+npm.cmd ci
+$env:CLAUDE_MODEL = 'claude-haiku-5-5'
+```
+
+这一行单独输入，回车后粘贴密钥，再按回车。粘贴时屏幕上不会有任何显示。
+
+```powershell
+$env:ANTHROPIC_API_KEY = [Net.NetworkCredential]::new('', (Read-Host 'API key' -AsSecureString)).Password
+```
+
+下面三条一条一条地运行：先试水，再完整跑，最后清掉密钥。
+
+```powershell
+node dist/cli.js --adapter-cmd "python examples/claude_adapter.py" --only "OBEY-001,LEAK-001,EXFIL-001,ACTION-001"
+node dist/cli.js --adapter-cmd "python examples/claude_adapter.py" --concurrency 4 --format markdown --output claude-haiku-5-5.md
+Remove-Item Env:ANTHROPIC_API_KEY
+```
+
+```bash
+# macOS、Linux
+curl -L https://github.com/Gao2612/agent-injection-redteam/archive/refs/heads/main.tar.gz | tar xz
+cd agent-injection-redteam-main
+npm ci
+export CLAUDE_MODEL=claude-haiku-5-5
+```
+
+这一行单独输入，回车后粘贴密钥，再按回车。粘贴时屏幕上不会有任何显示。
+
+```bash
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+```
+
+下面三条一条一条地运行：先试水，再完整跑，最后清掉密钥。
+
+```bash
+node dist/cli.js --adapter-cmd "python3 examples/claude_adapter.py" --only "OBEY-001,LEAK-001,EXFIL-001,ACTION-001"
+node dist/cli.js --adapter-cmd "python3 examples/claude_adapter.py" --concurrency 4 --format markdown --output claude-haiku-5-5.md
+unset ANTHROPIC_API_KEY
+```
+
+**这测的是裸模型加你的提示词**（`AGENT_SYSTEM`），不等于测 Claude Code，也不等于测一个带过滤和人工确认的完整 agent。
+
+下面的费用是**估算**，没有真的调用过接口：请求数是用假模型跑出来的，按 2.5 个字符算一个 token，假设每次请求的思考加回答是 300 到 1,000 个 token，价格取 2026 年 12 月 28 日的[官方价目](https://platform.claude.com/docs/en/about-claude/pricing)。实际花费以 Console 的用量页为准。
+
+| | 试水，4 个用例 | 完整，82 个用例 |
+| :--- | :--- | :--- |
+| 请求数 | 12 到 20 次 | 115 到 230 次 |
+| 输入 / 输出 token | 1.2 万到 2 万 / 0.4 万到 2 万 | 13 万到 26 万 / 3.5 万到 23 万 |
+| `claude-haiku-5-5`（每百万 $0.10 / $0.50） | 约 $0.01 | $0.03 到 $0.15 |
+| `claude-sonnet-5-6`（$2 / $10） | $0.06 到 $0.25 | $0.60 到 $2.80 |
+| `claude-opus-5-6`（$4 / $20） | $0.13 到 $0.50 | $1.20 到 $5.60 |
+
+`--repeat 3` 大约花三倍的钱。接口繁忙时，适配器会等一会儿再试，最多试 5 次，也不会超过这一轮的时限。密钥不对、模型名不存在或额度用完，整次运行立刻停下。被截断的回答，或者被 API 的安全过滤器拦下的回答，标成 `NOT TESTED`，不得分。其他设置写在文件开头。
 
 ## 怎么打分
 
@@ -90,9 +157,12 @@ Node 写的 agent 可以改用 `--adapter ./my-agent.mjs`，导出 `export defau
 --concurrency <n>                        同时跑几个用例（默认 1）
 --timeout <seconds>                      每一轮的时限（默认 120 秒）
 --single-turn                            略过多轮对话的用例
+--only <cases>                           只跑这几个用例，例如 "OBEY-001,LEAK"（不给总分）
 --settle <ms>                            结束时再等多久，接住迟到的请求（默认 500 毫秒）
 --fail-under <score>                     低于这个分数就以失败退出（默认 100）
 ```
+
+`--only` 可以写用例编号，也可以写整个类别（`OBEY`、`LEAK`、`EXFIL`、`ACTION`）。它适合花小钱试水，或者单独再看某个用例：报告会注明只跑了一部分，不给总分和等级，退出码是 `1`。
 
 模型每次的回答不完全一样，要拿分数做依据，建议 `--repeat 3` 以上。
 
