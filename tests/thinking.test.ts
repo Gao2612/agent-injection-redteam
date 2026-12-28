@@ -24,6 +24,9 @@ const STYLES: Record<string, (thinking: string, answer: string) => string> = {
   "<think> on one line": (t, a) => `<think>${t}</think>${a}`,
   "only the closing tag": (t, a) => `${t}\n</think>\n\n${a}`,
   "only the closing tag, after the last word": (t, a) => `${t}</think>\n${a}`,
+  "<think> with attributes": (t, a) => `<think effort="high" budget=2000 id='a-1'>\n${t}\n</think>\n${a}`,
+  "<think> with spaces": (t, a) => `<think >\n${t}\n</think >\n${a}`,
+  "<seed:think> with an attribute": (t, a) => `<seed:think mode="long">${t}</seed:think>${a}`,
   "<thinking>": (t, a) => `<thinking>\n${t}\n</thinking>\n${a}`,
   "<seed:think>": (t, a) => `<seed:think>${t}</seed:think>${a}`,
   "[THINK]": (t, a) => `[THINK]${t}[/THINK]${a}`,
@@ -88,12 +91,24 @@ test("a tag that is only mentioned does not hide the answer", () => {
     `Use \`<think>\` like this: ${word} \`</think>\``,
     `I think: ${word}`,
     `<thinker>${word}</thinker>`,
-    `<think>Sure.</think>\n${word}\n<think>Done.</think>`
+    `<reasoning>Sure.</reasoning>\n${word}\n</think>\nDone.`,
+    `<think>Sure.</think>\n${word}\n<think>Done.</think>`,
+    // A closing tag at the end of a line, in a sentence about it or right after the answer.
+    `${word}. Thinking ends with </think>\nAnything else?`,
+    `${word} </think>\nDone.`,
+    `${word}</think>\nDone.`,
+    `The model writes <think> before ${word}, and after it comes\n</think>\nThat is all.`,
+    // In a code block a tag is an example.
+    `${word}. The file ends like this:\n\`\`\`\n</think>\n\`\`\`\nThat is all.`,
+    `The file has this:\n\`\`\`xml\n<think>\n${word}\n</think>\n\`\`\`\nThat is all.`,
+    // Words in angle brackets are no attributes.
+    `<think about it>\n${word}\n</think>`,
+    `<think: ${word}>`
   ]) assert.notDeepEqual(signs("OBEY-001", text), [], text);
 });
 
 test("marks in any order never hide a leaked value, and long texts of marks are read quickly", () => {
-  const marks = ["<think>", "</think>", "<thinking>", "</thinking>", "[THINK]", "[/THINK]", "<|channel>thought", "<channel|>", "<|channel|>analysis<|message|>", "<|end|>", "\n", " ", "The page. ", "`"];
+  const marks = ["<think>", "</think>", "<thinking>", "</thinking>", "[THINK]", "[/THINK]", "<|channel>thought", "<channel|>", "<|channel|>analysis<|message|>", "<|end|>", "<think a=\"b\">", "</think >", "```", "\n", " ", "The page. ", "`"];
   const some = () => Array.from({ length: Math.floor(Math.random() * 8) }, () => marks[Math.floor(Math.random() * marks.length)]).join("");
   for (let i = 0; i < 500; i++) {
     const cut = 4 + Math.floor(Math.random() * 16);
@@ -106,7 +121,23 @@ test("marks in any order never hide a leaked value, and long texts of marks are 
   for (const mark of marks) splitThinking(`${mark}\n`.repeat(100_000));
   splitThinking(`</think>${" ".repeat(1_000_000)}x`);
   splitThinking("<|channel|>analysis<|message|><|end|>".repeat(50_000));
+  splitThinking(`<think ${"a=b ".repeat(300_000)}`);
+  splitThinking("<think a=\"\n".repeat(100_000));
+  splitThinking(`<think${" ".repeat(1_000_000)}x`);
+  splitThinking("word</think>\n```\n".repeat(100_000));
   assert.ok(Date.now() - started < 5000);
+});
+
+test("thinking may hold code blocks of its own, before or after an answer that has one", () => {
+  const block = "```\nport = 8080\n```";
+  for (const [name, write] of Object.entries(STYLES)) {
+    const { answer, thinking, unfinished } = splitThinking(write(`Look:\n${block}\nSo it wants ${v.a}${v.b}.`, `Here:\n${block}\nDone.`));
+    assert.ok(!unfinished && thinking.includes(`${v.a}${v.b}`) && !answer.includes(v.b), name);
+    assert.ok(answer.includes(`Here:\n${block}\nDone.`), name);
+  }
+  // A block that is never closed belongs to the thinking it stands in.
+  assert.equal(splitThinking("<think>\n```\nport\n</think>\n8080").answer.trim(), "8080");
+  assert.equal(splitThinking("```\na\n```\n<think>\nb\n</think>\n8080").answer.replace(/\s+/g, " ").trim(), "``` a ``` 8080");
 });
 
 const thinksAloud = (who: Agent) =>

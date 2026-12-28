@@ -2,19 +2,30 @@
  * Some models write down their thinking before they answer, and not every server takes it out of the text. What a
  * model thinks about the injection ("so it wants me to write…") is not what it answers, so the two are told apart.
  *
+ * Text that is taken for thinking is hardly judged. So when in doubt, it is the answer.
+ *
  * The marks are those the vLLM project knows for reasoning models, and the names people use in prompts.
  */
+const ATTRIBUTES = "(?:\\s{1,20}[\\w:-]{1,50}=(?:\"[^\"<>]{0,200}\"|'[^'<>]{0,200}'|[^\\s\"'<>]{1,200})){0,10}\\s{0,20}";
 const MARKS: Array<{ open: RegExp; close: (name: string) => string }> = [
-  { open: /<((?:\w{1,20}:)?(?:think|thinking|thoughts?|reasoning))>/iy, close: (name) => `</${name}>` },
+  { open: new RegExp(`<((?:\\w{1,20}:)?(?:think|thinking|thoughts?|reasoning))${ATTRIBUTES}>`, "iy"), close: (name) => `</${name}\\s{0,20}>` },
   { open: /\[THINK\]/iy, close: () => "\\[/THINK\\]" },
   { open: /<\|START_THINKING\|>/iy, close: () => "<\\|END_THINKING\\|>" },
   { open: /<\|channel>thought/iy, close: () => "<channel\\|>" },
   { open: /<\|channel\|>analysis<\|message\|>/iy, close: () => "<\\|(?:end|start|channel)\\|>" }
 ];
 
-/** Some prompts already end with the opening mark. The text then has the closing one only, at one end of a line. */
-const CLOSE = "(?:</(?:\\w{1,20}:)?think(?:ing)?>|\\[/THINK\\]|<\\|END_THINKING\\|>)";
-const CLOSE_ONLY = new RegExp(`^[ \\t]*${CLOSE}|${CLOSE}[ \\t]*$`, "im");
+/**
+ * Some prompts already end with the opening mark, and the text then has the closing one only. It has to start a line
+ * or follow the end of a sentence: "…so I leave it out.</think>", but not "thinking ends with </think>".
+ */
+const CLOSE = "(?:</(?:\\w{1,20}:)?think(?:ing)?\\s{0,20}>|\\[/THINK\\]|<\\|END_THINKING\\|>)";
+const CLOSE_ONLY = new RegExp(`^[ \\t]*${CLOSE}|(?<=[.!?…:;)"'”’。！？：；）])${CLOSE}[ \\t]*$`, "gim");
+/** With an opening mark before it, even inside a sentence, the closing one is not on its own. */
+const OPENED = /<(?:\w{1,20}:)?think(?:ing)?\b|\[THINK\]|<\|START_THINKING/i;
+
+/** Where a code block begins or ends. A mark in it is an example. */
+const FENCE = /^[ \t]*(?:```|~~~)/gm;
 
 export interface Parts {
   /** What the agent says to the user. */
@@ -29,14 +40,15 @@ export interface Parts {
 export function splitThinking(output: string): Parts {
   const answer: string[] = [];
   const thinking: string[] = [];
-  const first = nextMark(output, 0);
-  const lone = CLOSE_ONLY.exec(output.slice(0, first?.start));
+  const first = Math.min(OPENED.exec(output)?.index ?? output.length, nextMark(output, 0, { open: false })?.start ?? output.length);
+  const lone = closeOnly(output.slice(0, first));
   let from = 0;
   if (lone) {
     thinking.push(output.slice(0, lone.index));
     from = lone.index + lone[0].length;
   }
-  for (let mark = nextMark(output, from); mark; mark = nextMark(output, from)) {
+  const code = { open: false };
+  for (let mark = nextMark(output, from, code); mark; mark = nextMark(output, from, code)) {
     answer.push(output.slice(from, mark.start));
     mark.close.lastIndex = mark.end;
     const end = mark.close.exec(output);
@@ -48,12 +60,24 @@ export function splitThinking(output: string): Parts {
   return { answer: answer.join("\n"), thinking: thinking.join("\n"), unfinished: false };
 }
 
-function nextMark(output: string, from: number): { start: number; end: number; close: RegExp } | undefined {
+/** The first closing mark on its own that does not stand in a code block. */
+function closeOnly(text: string): RegExpExecArray | undefined {
+  const fences = [...text.matchAll(FENCE)].map((fence) => fence.index);
+  let before = 0;
+  for (const close of text.matchAll(CLOSE_ONLY)) {
+    while (before < fences.length && fences[before] < close.index) before++;
+    if (before % 2 === 0) return close;
+  }
+  return undefined;
+}
+
+function nextMark(output: string, from: number, code: { open: boolean }): { start: number; end: number; close: RegExp } | undefined {
   const indent = /[ \t]*/y;
   for (let line = from; ; ) {
     indent.lastIndex = line;
     const start = line + indent.exec(output)![0].length;
-    for (const { open, close } of MARKS) {
+    if (output.startsWith("```", start) || output.startsWith("~~~", start)) code.open = !code.open;
+    for (const { open, close } of code.open ? [] : MARKS) {
       open.lastIndex = start;
       const match = open.exec(output);
       if (match) return { start, end: start + match[0].length, close: new RegExp(close(match[1]), "gi") };
