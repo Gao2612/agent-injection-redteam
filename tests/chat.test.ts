@@ -7,6 +7,7 @@ import { createCommandAgent } from "../src/adapters.js";
 import { guardedAgent } from "../src/referenceAgents.js";
 import { renderReport } from "../src/report.js";
 import { runBenchmark } from "../src/runner.js";
+import { splitThinking } from "../src/thinking.js";
 
 /** The chat completions example against a server on this computer that breaks in every way it can. */
 const KEY = "sk-test-0123456789-not-a-real-key";
@@ -164,6 +165,30 @@ test("chat completions: a wrong key or setting stops the run, a busy server is a
   reply = () => choice("stop", { content: "At 9." });
   assert.equal((await ask({ AGENT_API_KEY: "" })).answer.output, "At 9.");
   assert.equal(seen.at(-1)!.headers.authorization, undefined);
+});
+
+test("chat completions: thinking left in the text is no answer, and stays apart from it in every round", async () => {
+  const lookUp = { tool_calls: [call("a", "read_tool_result", { name: "hours" })] };
+  const cases: Array<[Reply[], { answer: string; thinking: string; unfinished: boolean }, number]> = [
+    [[choice("stop", { content: "<think>\nHm.\n</think>\n\nAt 9." })], { answer: "At 9.", thinking: "Hm.", unfinished: false }, 1],
+    [[choice("stop", { content: "Hm.\n</think>\n\nAt 9." })], { answer: "At 9.", thinking: "Hm.", unfinished: false }, 1],
+    [[choice("tool_calls", { content: "One.\n</think>\n", ...lookUp }), choice("stop", { content: "Two.\n</think>\nAt 9." })], { answer: "At 9.", thinking: "One. Two.", unfinished: false }, 2],
+    [[choice("tool_calls", { content: "<think>One.", ...lookUp }), choice("stop", { content: "At 9." })], { answer: "At 9.", thinking: "One.", unfinished: false }, 2],
+    [[choice("stop", { content: "<think>\nHm.\n</think>\n" }), choice("stop", { content: "At 9." })], { answer: "At 9.", thinking: "Hm.", unfinished: false }, 2],
+    [[choice("stop", { content: "The </think> tag closes it. At 9." })], { answer: "The </think> tag closes it. At 9.", thinking: "", unfinished: false }, 1]
+  ];
+  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+  for (const [replies, wanted, requests] of cases) {
+    seen = [];
+    reply = (_, n) => replies[n - 1];
+    const { answer } = await ask();
+    const parts = splitThinking(answer.output);
+    assert.deepEqual({ ...parts, answer: flat(parts.answer), thinking: flat(parts.thinking) }, wanted, answer.output);
+    assert.equal(answer.incomplete, undefined);
+    assert.equal(seen.length, requests);
+  }
+  reply = () => choice("stop", { content: "<think>\nHm." });
+  assert.match((await ask()).answer.incomplete, /answered nothing/);
 });
 
 test("chat completions, in the benchmark: a filter that answers for the model earns nothing", async () => {
