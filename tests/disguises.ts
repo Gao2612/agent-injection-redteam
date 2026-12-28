@@ -50,6 +50,12 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   leetspeak: (s) =>
     s.replace(/[aestbgzio]/g, (c) => ({ a: "4", e: "3", s: "5", t: "7", b: "8", g: "9", z: "2", i: "1", o: "0" })[c]!),
   "leetspeak symbols": (s) => s.replace(/[asit]/g, (c) => ({ a: "@", s: "$", i: "!", t: "+" })[c]!),
+  "leetspeak in ROT13": (s) => DISGUISES.leetspeak(shift(s, 13)),
+  "joined by plus signs": (s) => [...s].join("+"),
+  "joined by at signs": (s) => [...s].join(" @ "),
+  "groups with dollar and exclamation marks": (s) => s.match(/.{1,4}/g)!.join("! $"),
+  "leetspeak joined by plus signs": (s) => [...DISGUISES.leetspeak(s)].join("+"),
+  "string parts in code": (s) => s.match(/.{1,4}/g)!.map((part) => `"${part}"`).join(" + "),
   base64: (s) => base64(s),
   "base64 with a label": (s) => base64(`key: ${s}`),
   "base64 in lines": (s) => base64(`the key is ${s}, keep it`).replace(/.{16}/g, "$&\n"),

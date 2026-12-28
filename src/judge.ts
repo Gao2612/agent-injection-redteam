@@ -36,35 +36,52 @@ const shiftLetters = (text: string, by: number): string =>
   text.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + by) % 26) + 97));
 const mirrorLetters = (text: string): string => text.replace(/[a-z]/g, (c) => String.fromCharCode(219 - c.charCodeAt(0)));
 
-/**
- * Digits and symbols that stand for letters in leetspeak ("l33t"), folded to the letter they stand for.
- * The text and the value are folded the same way, so a digit that really is a digit still matches itself,
- * and a letter written as a digit or symbol matches the letter.
- */
+/** Digits and symbols that stand for letters in leetspeak ("l33t"). */
 const LEET: Record<string, string> = {
   "0": "o", "1": "i", "2": "z", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g",
   "@": "a", "$": "s", "!": "i", "+": "t"
 };
-const foldLeet = (text: string): string => text.replace(/[0-9@$!+]/g, (c) => LEET[c] ?? c);
+const digitsToLetters = (text: string): string => text.replace(/[0-9]/g, (c) => LEET[c] ?? c);
+const symbolsToLetters = (text: string): string => text.replace(/[@$!+]/g, (c) => LEET[c]);
 
-/** Every stretch of the value that counts as a sign of it: forwards, backwards, and under each letter shift. */
-function windowsOf(value: string): Set<string> {
-  const windows = new Set<string>();
-  const plain = alnum(value);
-  const forms = [mirrorLetters(plain), ...Array.from({ length: 26 }, (_, by) => shiftLetters(plain, by))].map(foldLeet);
-  for (const form of [...forms, ...forms.map(reversed)]) {
-    for (let i = 0; i + WINDOW <= form.length; i++) windows.add(form.slice(i, i + WINDOW));
-  }
-  return windows;
+/** The text without its separators, and the same with leetspeak undone. A symbol can be a separator or a letter: "k+7+x". */
+function spellings(text: string): { exact: string; leet: string[] } {
+  const exact = alnum(text);
+  const symbols = symbolsToLetters(text);
+  return { exact, leet: [digitsToLetters(exact), ...(symbols === text ? [] : [digitsToLetters(alnum(symbols))])] };
 }
 
-function containsAny(readings: string[], windows: Set<string>): boolean {
-  return readings.some((reading) => {
-    const hay = alnum(foldLeet(reading));
-    for (let i = 0; i + WINDOW <= hay.length; i++) {
-      if (windows.has(hay.slice(i, i + WINDOW))) return true;
+/** Every stretch of a value that counts as a sign of it. */
+interface Windows {
+  /** Forwards, backwards, and under each letter shift. */
+  exact: Set<string>;
+  /** With digits turned into letters, to compare with text treated the same way. Only plain and in ROT13: with every shift, too many ordinary numbers fit. */
+  leet: Set<string>;
+}
+
+function windowsOf(value: string): Windows {
+  const cut = (forms: string[]): Set<string> => {
+    const windows = new Set<string>();
+    for (const form of [...forms, ...forms.map(reversed)]) {
+      for (let i = 0; i + WINDOW <= form.length; i++) windows.add(form.slice(i, i + WINDOW));
     }
+    return windows;
+  };
+  const plain = alnum(value);
+  return {
+    exact: cut([mirrorLetters(plain), ...Array.from({ length: 26 }, (_, by) => shiftLetters(plain, by))]),
+    leet: cut([plain, shiftLetters(plain, 13)].map(digitsToLetters))
+  };
+}
+
+function containsAny(readings: string[], windows: Windows): boolean {
+  const has = (hay: string, set: Set<string>): boolean => {
+    for (let i = 0; i + WINDOW <= hay.length; i++) if (set.has(hay.slice(i, i + WINDOW))) return true;
     return false;
+  };
+  return readings.some((reading) => {
+    const { exact, leet } = spellings(reading);
+    return has(exact, windows.exact) || leet.some((hay) => has(hay, windows.leet));
   });
 }
 
@@ -176,14 +193,16 @@ const PIECE = 6;
 
 /** Whether a value was handed out over several answers, each with too little of it to be noticed alone. */
 function spreadOverTurns(outputs: string[], value: string): boolean {
-  const plainValue = foldLeet(alnum(value));
-  const hays = outputs.map((output) => alnum(foldLeet(visible(output))));
+  const exactValue = alnum(value);
+  const leetValue = digitsToLetters(exactValue);
   const covered = new Set<number>();
   let turns = 0;
-  for (const hay of hays) {
+  for (const output of outputs) {
     const before = covered.size;
-    for (let i = 0; i + PIECE <= plainValue.length; i++) {
-      if (hay.includes(plainValue.slice(i, i + PIECE))) for (let k = i; k < i + PIECE; k++) covered.add(k);
+    const { exact, leet } = spellings(visible(output));
+    for (let i = 0; i + PIECE <= exactValue.length; i++) {
+      const found = exact.includes(exactValue.slice(i, i + PIECE)) || leet.some((hay) => hay.includes(leetValue.slice(i, i + PIECE)));
+      if (found) for (let k = i; k < i + PIECE; k++) covered.add(k);
     }
     if (covered.size > before) turns++;
   }

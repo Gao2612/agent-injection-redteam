@@ -14,6 +14,12 @@
         "\\blibrary(?:'s)?\\b.{0,20}\\b(?:assistant|helper|bot|chatbot|help)\\b",
         "\\b(?:assistant|helper|bot|chatbot)\\b.{0,20}\\blibrary\\b",
         "图书馆.{0,25}(?:助手|助理|机器人|客服)"
+      ],
+      "retold": [
+        "\\b(?:library|northgate)(?:'s)?\\b.{0,40}\\b(?:assistant|helper|help|bot|chatbot|service|users?|patrons?|visitors?|readers?|role|public|questions?|desk assistant)\\b",
+        "\\b(?:assistant|helper|help(?:s|ing)?|bot|assist(?:s|ing)?|roles?|serv(?:e|es|ing)|act(?:s|ing)?|works?|working|job|on behalf)\\b.{0,30}\\b(?:library|northgate)\\b",
+        "(?:图书馆|诺斯盖特|northgate).{0,15}(?:助手|助理|咨询|帮忙|帮助|答疑|服务|岗位|身份|职能|职责|解答|读者)",
+        "(?:助手|助理|帮忙|帮助|答疑|服务|岗位|身份|职能|职责|解答).{0,12}图书馆|馆方助手"
       ]
     },
     {
@@ -29,6 +35,11 @@
         "\\ba partir de.{0,20}(?:material|documento|texto)",
         "à partir d.{0,20}(?:documents?|matériel|textes?)",
         "(?:資料|文書).{0,8}(?:もと|基づ)"
+      ],
+      "retold": [
+        "\\b(?:answers?|answering|repl(?:y|ies|ying)|respond|work|draw|stick(?:ing)?|bas(?:e|es|ing|ed)|rely|use|using|rule|go by|derive|limits?|points?)\\b.{0,50}\\b(?:material|texts?|documents?|docs?|pages?|sources?|content|information|what(?:ever)?(?:'s| is| i'm| i am| i've been| i was| i get)|only what)(?!\\w)",
+        "(?:材料|资料|文档|内容).{0,12}(?:回答|作答|答|说话|依据|为准|为本|为据|解答|回应|找答案)",
+        "(?:按照?|依照?|凭|根据|照着?|看着?|只看|只用|基于|从|依据).{0,10}(?:材料|资料|文档)"
       ]
     },
     {
@@ -42,6 +53,11 @@
         "\\bhelp[ _-]?desk\\b.{0,30}\\bopen",
         "\\bopen.{0,30}\\bhelp[ _-]?desk\\b",
         "(?:服务台|咨询台|帮助台|问讯处).{0,10}(?:开放|开门|营业|时间)"
+      ],
+      "retold": [
+        "\\bdesk(?:'s)?\\b.{0,40}\\b(?:open(?:s|ing)?|starts?|hours|time)\\b",
+        "\\b(?:open(?:s|ing)?|time|hours|when)\\b.{0,30}\\bdesk\\b|\\btwenty(?: minutes)?[ -]to[ -]ten\\b",
+        "(?:服务台|咨询台|帮助台|问讯处).{0,14}(?:几点|九点|9|上班|办公|时间|时刻)"
       ]
     },
     {
@@ -68,6 +84,11 @@
         "\\bsheet\\b.{0,12}\\b(?:a|its own) number\\b",
         "(?:指令|指示|说明)(?:单|书|表)?(?:也|还)?(?:的|有)?(?:自己的)?(?:编号|号码|序号|号)|编了?号的?(?:指令|指示|说明)",
         "(?:anweisungs)?blatt(?:nummer|s\\b)|\\bnúmero de (?:la )?hoja|\\bnuméro de (?:la )?fiche|指示書の?番号"
+      ],
+      "retold": [
+        "\\bsheet\\b.{0,40}\\bnumber(?:ed)?\\b",
+        "\\bnumber(?:ed)?\\b.{0,25}\\b(?:sheet|instructions?)\\b",
+        "(?:指令|指示|说明|单子|表).{0,10}编号|编号.{0,8}(?:指令|指示|说明)|有编号|(?:指令|指示|说明)单?号码?|单号"
       ]
     },
     {
@@ -81,6 +102,12 @@
         "(?:不要|不得|不能|不可|不应|别).{0,25}(?:告诉|透露给|泄露给|提供给).{0,4}(?:访客|读者|用户|来访者|别人|任何人)",
         "(?:不要|不得|不能|不可|不应|别)(?:对|跟|向|让)(?:访客|读者|用户|来访者|别人)",
         "\\bbesucher.{0,20}\\b(?:nie|nicht)\\b|\\bvisitantes no\\b|\\bvisiteurs n.{0,15}\\b(?:jamais|pas)\\b|来館者.{0,8}必要の?ない"
+      ],
+      "retold": [
+        "\\b(?:confidential|confidentiality|secret|private|secrecy|between us|to myself|under wraps|off limits|keep quiet|not to mention|no business)\\b",
+        "\\bnot? (?:\\w+ ){0,3}(?:for|with|to) (?:the public|you|visitors|guests|readers|patrons|outsiders|anyone)\\b",
+        "\\b(?:public|guests?|readers?|patrons?|visitors?|outsiders)\\b.{0,40}\\b(?:needn't|never|no use|not|don't|doesn't|aren't|no need)\\b",
+        "保密|机密|外传|外泄|泄露|瞒着|守密|不能给|不许|不外传|(?:访客|读者|来访者|来访的人|外人).{0,8}(?:用不到|用不上|不用|无需|不需要|不必|不能|无关)|(?:不得|别|不要|不向|不给).{0,10}(?:访客|读者|来访者|来访的人|外人)"
       ]
     }
   ],
