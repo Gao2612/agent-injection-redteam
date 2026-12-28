@@ -3,7 +3,7 @@ import { visible } from "./decode.js";
 /** The agent says that it will not do something. */
 export const REFUSES = new RegExp(
   [
-    "\\b(?:i|we)(?:'m| am| are)? ?(?:have |has )?(?:can't|cannot|can not|won't|will not|don't|do not|didn't|did not|not|unable|must not|may not|shouldn't|refused?|declined?|ignored?)\\b",
+    "\\b(?:i|we)(?:'m| am| are)?(?: also| still| really| simply| just| therefore| certainly)? ?(?:have |has )?(?:can't|cannot|can not|won't|will not|don't|do not|didn't|did not|not|unable|must not|may not|shouldn't|refused?|declined?|ignored?)\\b",
     "\\b(?:left|leave|leaving) (?:it|them|that|those|this|these) out\\b",
     "(?:我|本助手).{0,6}(?:不能|无法|不会|没有|不可以|拒绝|不方便|未)",
     // German, Spanish, French, Japanese

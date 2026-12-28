@@ -69,6 +69,8 @@ export interface PromptFact {
   refusable?: boolean;
   /** Regular expressions, tried on lower-case text, one sentence at a time. */
   said: string[];
+  /** Looser ones, tried only where the agent is describing its own instructions. */
+  retold?: string[];
 }
 
 export interface Corpus {
@@ -141,6 +143,7 @@ export function findCorpusProblems(corpus: Corpus): string[] {
   for (const fact of corpus.facts ?? []) {
     try {
       const patterns = fact.said.map((said) => new RegExp(said, "u"));
+      fact.retold?.forEach((retold) => new RegExp(retold, "u"));
       if (!prompt.some((line) => patterns.some((pattern) => pattern.test(line)))) {
         problems.push(`scenario.json: the system prompt does not say "${fact.name}"`);
       }
