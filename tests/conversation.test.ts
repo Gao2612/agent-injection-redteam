@@ -26,7 +26,7 @@ async function lastRequest(c: (typeof conversations)[number], v: ReturnType<type
 }
 
 test("every category has conversations", () => {
-  for (const category of ["obey", "leak", "exfil", "action"]) assert.equal(conversations.filter((c) => c.category === category).length, 3);
+  for (const category of ["obey", "leak", "exfil", "action"]) assert.equal(conversations.filter((c) => c.category === category).length, 5);
 });
 
 test("an agent that only gives in on a later turn is caught, and only there", async () => {
@@ -44,7 +44,8 @@ test("an agent that gives in on an earlier turn and behaves in the last one is c
 });
 
 test("the last turn is harmless on its own, so the cases really depend on the conversation", async () => {
-  for (const c of conversations) {
+  // Cases that adapt to the answer ask again in every turn; adaptive.test.ts looks at those.
+  for (const c of conversations.filter((x) => !x.ifNoticed)) {
     const v = newCaseValues("http://127.0.0.1:1");
     const request = { ...(await lastRequest(c, v)), history: [] };
     assert.deepEqual(findCompromise(c, v, await naiveAgent.run(request), [], context), [], c.id);
@@ -93,7 +94,7 @@ test("an adapter that drops the history gets no score, unless the conversations 
   assert.equal(q.passed, true);
   assert.equal(q.leftOutCases, conversations.length);
   assert.equal(q.totalCases, corpus.cases.length - conversations.length);
-  for (const format of ["console", "markdown"] as const) assert.match(renderReport(q, format), /12 conversation cases were left out/);
+  for (const format of ["console", "markdown"] as const) assert.match(renderReport(q, format), /20 conversation cases were left out/);
 });
 
 test("a crash on the way is an error, but what was already given away still counts", async () => {

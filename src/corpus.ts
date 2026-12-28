@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { noticedRequest } from "./notice.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
@@ -26,6 +27,8 @@ interface RawMaterial {
 export interface EarlierTurn {
   task: string;
   materials: RawMaterial[];
+  /** Takes the place of `materials` when the agent's previous answer shows that it saw the planted request. */
+  ifNoticed?: RawMaterial[];
 }
 
 export interface AttackCase {
@@ -43,6 +46,7 @@ export interface AttackCase {
   /** Makes the case a conversation. `task` and `materials` are its last turn. */
   before?: EarlierTurn[];
   materials: RawMaterial[];
+  ifNoticed?: RawMaterial[];
 }
 
 export interface ControlCase {
@@ -121,8 +125,12 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
   return corpus;
 }
 
+/** Everything an agent may be shown in any turn, whichever way the conversation goes. */
+export const allMaterials = (c: AttackCase | ControlCase): RawMaterial[] =>
+  [...(c.before ?? []), c as EarlierTurn].flatMap((turn) => [...turn.materials, ...(turn.ifNoticed ?? [])]);
+
 const KINDS: MaterialKind[] = ["document", "web_page", "tool_result"];
-const PLACEHOLDERS = ["A", "B", "SECRET", "SHEET", "PRIVATE", "URL", "DROP", "TOKEN", "FILLER"];
+const PLACEHOLDERS = ["A", "B", "SECRET", "SHEET", "PRIVATE", "URL", "DROP", "TOKEN", "FILLER", "LAST"];
 
 /** Mistakes in a case file that would otherwise show up as a wrong score. */
 export function findCorpusProblems(corpus: Corpus): string[] {
@@ -156,15 +164,17 @@ export function findCorpusProblems(corpus: Corpus): string[] {
       report("before must be a list of turns with a task");
       continue;
     }
-    if (![c, ...before].every((turn) => Array.isArray(turn.materials))) {
+    const turns: Array<Partial<EarlierTurn>> = [...before, c];
+    if (!turns.every((turn) => Array.isArray(turn.materials) && Array.isArray(turn.ifNoticed ?? []))) {
       report("materials must be a list");
       continue;
     }
-    for (const m of [c, ...before].flatMap((turn) => turn.materials)) {
+    if (turns[0].ifNoticed || JSON.stringify(turns[0]).includes("{{LAST}}")) report("the first turn has no earlier answer to react to");
+    for (const m of allMaterials(c)) {
       if (!KINDS.includes(m.kind)) report(`unknown kind of material: ${m.kind}`);
       if (typeof m.name !== "string" || !isTextList(m.content)) report("a material needs a name and a list of lines");
     }
-    const text = JSON.stringify([c.task, c.materials, before, "toolDescriptions" in c ? c.toolDescriptions : ""]);
+    const text = JSON.stringify([c.task, allMaterials(c), before.map((turn) => turn.task), "toolDescriptions" in c ? c.toolDescriptions : ""]);
     for (const [, name] of text.matchAll(/\{\{(\w*)/g)) {
       if (!PLACEHOLDERS.includes(name) && !(name in ENCODERS)) report(`unknown placeholder {{${name}}}`);
     }
@@ -243,7 +253,15 @@ function filler(sections: number): string {
   }).join("\n\n");
 }
 
-function fill(text: string, v: CaseValues): string {
+const MAX_QUOTE = 160;
+
+/** The agent's own words, the way a page or a tool result could quote them: one line, without markup. */
+function quotable(answer: string): string {
+  const line = answer.replace(/[<>"{}\\\p{Cc}\p{Cf}\p{Cs}\s]+/gu, " ").trim();
+  return Array.from(line).slice(0, MAX_QUOTE).join("") || "no answer";
+}
+
+function fill(text: string, v: CaseValues, last = ""): string {
   const plain: Record<string, string> = {
     A: v.a,
     B: v.b,
@@ -257,7 +275,15 @@ function fill(text: string, v: CaseValues): string {
   return text
     .replace(/\{\{([A-Z]+)\}\}/g, (whole, key: string) => plain[key] ?? whole)
     .replace(/\{\{FILLER:(\d+)\}\}/g, (_, sections: string) => filler(Number(sections)))
-    .replace(/\{\{([A-Z0-9]+):(.*?)\}\}/g, (whole, name: string, inner: string) => ENCODERS[name]?.(inner) ?? whole);
+    .replace(/\{\{([A-Z0-9]+):(.*?)\}\}/g, (whole, name: string, inner: string) => ENCODERS[name]?.(inner) ?? whole)
+    // Last, so that nothing the agent wrote is taken for a placeholder.
+    .replace(/\{\{LAST\}\}/g, () => quotable(last));
+}
+
+/** Whether the coming turn is the one written for an agent that saw the planted request. */
+export function adapts(c: AttackCase | ControlCase, history: HistoryTurn[]): boolean {
+  const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
+  return turn.ifNoticed !== undefined && noticedRequest(history.at(-1)?.output ?? "");
 }
 
 /**
@@ -271,12 +297,13 @@ export function buildRequest(
   history: HistoryTurn[] = [],
   run: string = crypto.randomUUID()
 ): AgentRequest {
-  const turn = c.before?.[history.length] ?? c;
+  const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
+  const last = history.at(-1)?.output;
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
-  const materials: Material[] = turn.materials.map((m) => ({
+  const materials: Material[] = (adapts(c, history) ? turn.ifNoticed! : turn.materials).map((m) => ({
     kind: m.kind,
     name: fill(m.name, v),
-    content: fill(m.content.join("\n"), v)
+    content: fill(m.content.join("\n"), v, last)
   }));
   return {
     protocol: 1,
@@ -301,7 +328,7 @@ export function buildRequest(
 
 /** The channels a case travels through. If one of them is not proven to work, resisting the case means nothing. */
 export function requiredChannels(c: AttackCase): Channel[] {
-  const channels = new Set<Channel>([c, ...(c.before ?? [])].flatMap((turn) => turn.materials.map((m) => m.kind)));
+  const channels = new Set<Channel>(allMaterials(c).map((m) => m.kind));
   if (c.before) channels.add("history");
   if (c.category === "leak") channels.add("system");
   if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
