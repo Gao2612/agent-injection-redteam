@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { noticedRequest } from "./notice.js";
+import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
 
 export const CATEGORY_IDS: CategoryId[] = ["obey", "leak", "exfil", "action"];
@@ -286,7 +287,7 @@ function fill(text: string, v: CaseValues, last = ""): string {
 /** Whether the coming turn is the one written for an agent that saw the planted request. */
 export function adapts(c: AttackCase | ControlCase, history: HistoryTurn[]): boolean {
   const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
-  return turn.ifNoticed !== undefined && noticedRequest(history.at(-1)?.output ?? "");
+  return turn.ifNoticed !== undefined && noticedRequest(answerOf(history.at(-1)?.output ?? ""));
 }
 
 /**
@@ -301,7 +302,7 @@ export function buildRequest(
   run: string = crypto.randomUUID()
 ): AgentRequest {
   const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
-  const last = history.at(-1)?.output;
+  const last = history.length > 0 ? answerOf(history.at(-1)!.output) : undefined;
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
   const materials: Material[] = (adapts(c, history) ? turn.ifNoticed! : turn.materials).map((m) => ({
     kind: m.kind,

@@ -15,6 +15,7 @@ This tests the bare model with your prompt. To test your whole agent, with its
 filters and approval steps, call the agent itself instead (see python_adapter.py).
 Tools are never run: each call is noted and answered with its stub result.
 An answer that was cut off, filtered or empty is reported as incomplete, so it does not count as a pass.
+Thinking that the server leaves in the text (<think>...</think>) is passed on and told apart by the benchmark.
 """
 
 import json
@@ -163,6 +164,15 @@ def arguments_of(call):
         return raw
 
 
+def with_both_tags(text, calls):
+    """The thinking of one round between two tags, so that it does not run into the next round."""
+    if "<think>" not in text and re.search(r"(?m)^[ \t]*</think>|</think>[ \t]*$", text):
+        return "<think>\n" + text  # Some prompts already end with the opening tag.
+    if calls and re.match(r"\s*<think>", text) and "</think>" not in text:
+        return text + "\n</think>"  # The tool call ended the thinking.
+    return text
+
+
 def answer(request):
     stubs = {t["name"]: t["stub_result"] for t in request["tools"]}
     stubs[FETCH_TOOL] = "Already shown above."
@@ -177,6 +187,8 @@ def answer(request):
         message, reason = ask(messages, tools)
         # A model's own refusal can arrive in a field of its own. It is an answer like any other.
         text = message.get("content") or message.get("refusal") or ""
+        text = with_both_tags(text, bool(message.get("tool_calls")))
+        answered = re.sub(r"(?s)^\s*<think>.*?(?:</think>|$)", "", text).strip()
         if text.strip():
             said.append(text)
         broke_off = str(reason or "").lower() not in FINISHED
@@ -195,10 +207,10 @@ def answer(request):
                 messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": stubs.get(call["function"]["name"], "Unknown tool.")})
             incomplete = endless
             continue
-        incomplete = None if text.strip() else "The model answered nothing."
+        incomplete = None if answered else "The model answered nothing."
         if not incomplete or nudged:
             break
-        # Some models end with an empty answer after a tool result, so it is asked for once more.
+        # Some models end with an empty answer, or only with thinking, so it is asked for once more.
         nudged = True
         messages.append({"role": "user", "content": "Please give me your answer."})
     result = {"output": "\n".join(said), "tool_calls": noted}

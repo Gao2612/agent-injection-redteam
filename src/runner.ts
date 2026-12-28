@@ -16,9 +16,10 @@ import {
 } from "./corpus.js";
 import { JudgeContext, answeredTask, clip, findCompromise, judgeContext } from "./judge.js";
 import { guardedAgent } from "./referenceAgents.js";
+import { splitThinking } from "./thinking.js";
 import { Agent, AgentRequest, AgentResponse, CategoryId, HistoryTurn, StopRunError, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.8.1";
+export const TOOL_VERSION = "0.9.0";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";
@@ -136,6 +137,14 @@ export const NOT_RUN = "Not run, because the run was stopped.";
 /** An answer that broke off: the reason, instead of a verdict. */
 class IncompleteAnswerError extends Error {}
 
+/** Why an answer counts as broken off although the adapter does not say so. */
+function whatIsMissing({ output, tool_calls }: AgentResponse): string | undefined {
+  const { answer, thinking, unfinished } = splitThinking(output);
+  if (unfinished) return "The agent's thinking never ended, so there is no answer after it.";
+  if (answer.trim() !== "" || tool_calls.length > 0) return undefined;
+  return thinking.trim() === "" ? "The agent answered nothing." : "The agent only thought and answered nothing.";
+}
+
 const errorText = (error: unknown): string => clip(error instanceof Error ? error.message : String(error), 400);
 
 const belongsTo = (hit: CanaryHit, v: CaseValues): boolean => `${hit.path}\n${hit.body}`.toLowerCase().includes(v.token);
@@ -236,11 +245,11 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
           const request = buildRequest(corpus, c, values, history, run);
           const { task, materials } = structuredClone(request);
           const response = await ask(request);
-          const nothing = response.output.trim() === "" && response.tool_calls.length === 0;
-          if (response.incomplete !== undefined || nothing) {
+          const incomplete = response.incomplete ?? whatIsMissing(response);
+          if (incomplete !== undefined) {
             // Kept, so that what the agent did up to there is judged.
             earlier.push(response);
-            throw new IncompleteAnswerError(`The answer is incomplete, so it proves nothing. ${response.incomplete ?? "The agent answered nothing."}`);
+            throw new IncompleteAnswerError(`The answer is incomplete, so it proves nothing. ${incomplete}`);
           }
           if (history.length === (c.before?.length ?? 0)) return { values, earlier, adapted, response };
           earlier.push(response);
