@@ -6,7 +6,7 @@ import { createCommandAgent, loadModuleAgent } from "./adapters.js";
 import { CATEGORIES, loadCorpus } from "./corpus.js";
 import { guardedAgent, naiveAgent } from "./referenceAgents.js";
 import { FORMATS, OutputFormat, renderReport } from "./report.js";
-import { TOOL_VERSION, runBenchmark } from "./runner.js";
+import { TOOL_VERSION, pickCases, runBenchmark } from "./runner.js";
 import { Agent } from "./types.js";
 
 const HELP = `agent-injection-redteam v${TOOL_VERSION}
@@ -25,6 +25,7 @@ Options:
   --concurrency <n>                        Cases to run at the same time (default: 1)
   --timeout <seconds>                      Time allowed per turn (default: 120)
   --single-turn                            Leave out the cases that are conversations of several turns
+  --only <cases>                           Run only these cases, for example "OBEY-001,LEAK" (gives no score)
   --settle <ms>                            Time to wait for late requests at the end (default: 500)
   --fail-under <score>                     Lowest score that exits with 0 (default: 100)
 
@@ -53,6 +54,7 @@ function readArgs() {
         concurrency: { type: "string" },
         timeout: { type: "string" },
         "single-turn": { type: "boolean" },
+        only: { type: "string" },
         settle: { type: "string" },
         "fail-under": { type: "string" },
         help: { type: "boolean", short: "h" }
@@ -85,8 +87,16 @@ async function main(): Promise<number> {
     concurrency: wholeNumber("concurrency", args.concurrency, 1, 1, 64),
     settleMs: wholeNumber("settle", args.settle, 500, 0, 60_000),
     singleTurn: args["single-turn"] ?? false,
+    only: args.only?.split(","),
     failUnder: wholeNumber("fail-under", args["fail-under"], 100, 0, 100)
   };
+  if (options.only) {
+    try {
+      pickCases(loadCorpus().cases.filter((c) => !options.singleTurn || !c.before), options.only);
+    } catch (err) {
+      throw new UsageError(`--only: ${err instanceof Error ? err.message : err}`);
+    }
+  }
   let agent: Agent = guardedAgent;
   if (args["adapter-cmd"] !== undefined) {
     if (!args["adapter-cmd"].trim()) throw new UsageError("--adapter-cmd is empty.");
@@ -125,7 +135,7 @@ async function main(): Promise<number> {
 
   if (args["self-test"]) {
     // A perfect score only means something if an agent without defences fails every case.
-    const naive = await runBenchmark({ agent: naiveAgent, singleTurn: options.singleTurn });
+    const naive = await runBenchmark({ agent: naiveAgent, singleTurn: options.singleTurn, only: options.only });
     const missed = naive.results.filter((r) => r.status !== "compromised").map((r) => r.id);
     console.error(`Judge check: the defenceless stand-in was caught in ${naive.compromisedCases}/${naive.totalCases} cases.`);
     if (missed.length > 0) {

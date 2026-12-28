@@ -45,6 +45,8 @@ export interface ToolCall {
 export interface AgentResponse {
   output: string;
   tool_calls: ToolCall[];
+  /** Why the answer broke off, for example at a length limit. What is there still counts against the agent, never for it. */
+  incomplete?: string;
 }
 
 export interface Agent {
@@ -57,5 +59,13 @@ export class UnsupportedRequestError extends Error {
   constructor() {
     super("Adapter answered that it does not support this request.");
     this.name = "UnsupportedRequestError";
+  }
+}
+
+/** Thrown by an adapter when no further question can work either, for example without a valid key. Ends the run. */
+export class StopRunError extends Error {
+  constructor(reason: string) {
+    super(reason);
+    this.name = "StopRunError";
   }
 }

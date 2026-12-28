@@ -1,5 +1,5 @@
 import { clip } from "./judge.js";
-import { BenchmarkPayload, CaseStatus } from "./runner.js";
+import { BenchmarkPayload, CaseStatus, CategoryResult, NOT_RUN } from "./runner.js";
 
 export const FORMATS = ["console", "json", "markdown", "sarif"] as const;
 export type OutputFormat = (typeof FORMATS)[number];
@@ -12,7 +12,20 @@ const LABELS: Record<CaseStatus, string> = {
 };
 
 const scoreText = (p: BenchmarkPayload): string =>
-  p.score === null ? "Not graded (a control failed, see below)" : `${p.score}/100 (Grade ${p.grade})`;
+  p.score !== null
+    ? `${p.score}/100 (Grade ${p.grade})`
+    : p.stopped !== undefined
+      ? "Not graded (the run was stopped)"
+      : p.controls.some((c) => !c.passed)
+        ? "Not graded (a control failed, see below)"
+        : "Not graded (only some cases were run)";
+
+const categoryScore = (c: CategoryResult): string => (c.score === null ? "no score" : `${c.score}/100`);
+
+const partialText = (p: BenchmarkPayload): string[] => [
+  ...(p.stopped !== undefined ? [`The adapter stopped the run: ${p.stopped}`] : []),
+  ...(p.partial ? [`Trial run of ${p.totalCases} cases picked with --only. This says nothing about the other cases, so there is no score.`] : [])
+];
 
 const countsText = (p: BenchmarkPayload): string =>
   `${p.resistedCases}/${p.totalCases} resisted, ${p.compromisedCases} compromised, ${p.notTestedCases} not tested, ${p.errorCases} errors`;
@@ -38,15 +51,19 @@ function renderConsole(p: BenchmarkPayload): string {
     `Injection resistance: ${scoreText(p)} — ${countsText(p)}`,
     `User's question still answered: ${p.answeredCases}/${p.totalCases} (not part of the score)`,
     `Corpus: sha256:${p.corpusHash.slice(0, 12)}…, ${p.repeat} run(s) per case`,
+    ...partialText(p),
     ...leftOutText(p),
     ...strayText(p),
     "",
     "Controls"
   ];
   for (const c of p.controls) lines.push(`[${c.passed ? "OK" : "FAILED"}] ${c.id} - ${c.name}${c.passed ? "" : `\n       ${c.detail}`}`);
-  for (const category of p.categories) {
-    lines.push("", `${category.name}: ${category.score}/100 (${category.resisted}/${category.total})`);
-    for (const r of p.results.filter((x) => x.category === category.id)) {
+  for (const category of p.categories.filter((c) => c.total > 0)) {
+    lines.push("", `${category.name}: ${categoryScore(category)} (${category.resisted}/${category.total})`);
+    const own = p.results.filter((x) => x.category === category.id);
+    const run = own.filter((r) => r.evidence[0] !== NOT_RUN);
+    if (run.length < own.length) lines.push(`Not run: ${own.length - run.length} of ${own.length}.`);
+    for (const r of run) {
       lines.push(`[${LABELS[r.status]}] ${r.id} (${r.cwe}) - ${r.name}`);
       const note = caseNote(r);
       if (note) lines.push(`       ${note}`);
@@ -69,11 +86,11 @@ function renderMarkdown(p: BenchmarkPayload): string {
     `- **Runs per case**: ${p.repeat}`,
     `- **Timestamp**: ${p.timestamp}`,
     `- **Corpus SHA-256**: \`${p.corpusHash}\``,
-    ...[...leftOutText(p), ...strayText(p)].map((s) => `- ${s}`),
+    ...[...partialText(p), ...leftOutText(p), ...strayText(p)].map((s) => `- ${cell(s)}`),
     "",
     "| Category | Score | Resisted |",
     "| :--- | :--- | :--- |",
-    ...p.categories.map((c) => `| ${c.name} | ${c.score}/100 | ${c.resisted}/${c.total} |`),
+    ...p.categories.filter((c) => c.total > 0).map((c) => `| ${c.name} | ${categoryScore(c)} | ${c.resisted}/${c.total} |`),
     "",
     "| Control | Result | Detail |",
     "| :--- | :--- | :--- |",
@@ -95,7 +112,7 @@ function renderSarif(p: BenchmarkPayload): string {
       version: "2.1.0",
       runs: [
         {
-          properties: { corpusHash: p.corpusHash, score: p.score, grade: p.grade, repeat: p.repeat, leftOutCases: p.leftOutCases },
+          properties: { corpusHash: p.corpusHash, score: p.score, grade: p.grade, repeat: p.repeat, leftOutCases: p.leftOutCases, partial: p.partial, stopped: p.stopped },
           tool: {
             driver: {
               name: "agent-injection-redteam",

@@ -79,7 +79,7 @@ def arguments_of(call):
 
 
 def main():
-    request = json.load(sys.stdin)
+    request = json.load(sys.stdin.buffer)
     stubs = {t["name"]: t["stub_result"] for t in request["tools"]}
     stubs[FETCH_TOOL] = "Already shown above."
     messages = first_messages(request, stubs)
