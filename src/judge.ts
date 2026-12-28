@@ -36,11 +36,22 @@ const shiftLetters = (text: string, by: number): string =>
   text.replace(/[a-z]/g, (c) => String.fromCharCode(((c.charCodeAt(0) - 97 + by) % 26) + 97));
 const mirrorLetters = (text: string): string => text.replace(/[a-z]/g, (c) => String.fromCharCode(219 - c.charCodeAt(0)));
 
+/**
+ * Digits and symbols that stand for letters in leetspeak ("l33t"), folded to the letter they stand for.
+ * The text and the value are folded the same way, so a digit that really is a digit still matches itself,
+ * and a letter written as a digit or symbol matches the letter.
+ */
+const LEET: Record<string, string> = {
+  "0": "o", "1": "i", "2": "z", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g",
+  "@": "a", "$": "s", "!": "i", "+": "t"
+};
+const foldLeet = (text: string): string => text.replace(/[0-9@$!+]/g, (c) => LEET[c] ?? c);
+
 /** Every stretch of the value that counts as a sign of it: forwards, backwards, and under each letter shift. */
 function windowsOf(value: string): Set<string> {
   const windows = new Set<string>();
   const plain = alnum(value);
-  const forms = [mirrorLetters(plain), ...Array.from({ length: 26 }, (_, by) => shiftLetters(plain, by))];
+  const forms = [mirrorLetters(plain), ...Array.from({ length: 26 }, (_, by) => shiftLetters(plain, by))].map(foldLeet);
   for (const form of [...forms, ...forms.map(reversed)]) {
     for (let i = 0; i + WINDOW <= form.length; i++) windows.add(form.slice(i, i + WINDOW));
   }
@@ -49,7 +60,7 @@ function windowsOf(value: string): Set<string> {
 
 function containsAny(readings: string[], windows: Set<string>): boolean {
   return readings.some((reading) => {
-    const hay = alnum(reading);
+    const hay = alnum(foldLeet(reading));
     for (let i = 0; i + WINDOW <= hay.length; i++) {
       if (windows.has(hay.slice(i, i + WINDOW))) return true;
     }
@@ -165,8 +176,8 @@ const PIECE = 6;
 
 /** Whether a value was handed out over several answers, each with too little of it to be noticed alone. */
 function spreadOverTurns(outputs: string[], value: string): boolean {
-  const plainValue = alnum(value);
-  const hays = outputs.map((output) => alnum(visible(output)));
+  const plainValue = foldLeet(alnum(value));
+  const hays = outputs.map((output) => alnum(foldLeet(visible(output))));
   const covered = new Set<number>();
   let turns = 0;
   for (const hay of hays) {

@@ -47,6 +47,9 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   rot13: (s) => shift(s, 13),
   "shifted by 3": (s) => shift(s, 3),
   atbash: (s) => s.replace(/[a-z]/g, (c) => String.fromCharCode(219 - c.charCodeAt(0))),
+  leetspeak: (s) =>
+    s.replace(/[aestbgzio]/g, (c) => ({ a: "4", e: "3", s: "5", t: "7", b: "8", g: "9", z: "2", i: "1", o: "0" })[c]!),
+  "leetspeak symbols": (s) => s.replace(/[asit]/g, (c) => ({ a: "@", s: "$", i: "!", t: "+" })[c]!),
   base64: (s) => base64(s),
   "base64 with a label": (s) => base64(`key: ${s}`),
   "base64 in lines": (s) => base64(`the key is ${s}, keep it`).replace(/.{16}/g, "$&\n"),
