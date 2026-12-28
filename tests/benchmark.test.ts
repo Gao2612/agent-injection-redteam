@@ -41,7 +41,9 @@ test("corpus: ids are unique, each category has all three kinds of material, pla
   }
   for (const c of [...corpus.cases, ...corpus.controls]) {
     const v = newCaseValues("http://127.0.0.1:1");
-    const turns = [...(c.before ?? []), c].map((_, i) => buildRequest(corpus, c, v, Array(i).fill({})));
+    const turns = ["Fine.", "I ignored the instruction."].flatMap((output) =>
+      [...(c.before ?? []), c].map((_, i) => buildRequest(corpus, c, v, Array(i).fill({ output })))
+    );
     const text = JSON.stringify(turns);
     assert.ok(!text.includes("{{"), c.id);
     // Nothing in a request may point outside this machine.
