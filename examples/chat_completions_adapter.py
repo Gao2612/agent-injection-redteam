@@ -14,25 +14,110 @@ Settings, all from the environment:
 This tests the bare model with your prompt. To test your whole agent, with its
 filters and approval steps, call the agent itself instead (see python_adapter.py).
 Tools are never run: each call is noted and answered with its stub result.
+An answer that was cut off, filtered or empty is reported as incomplete, so it does not count as a pass.
 """
 
 import json
 import os
+import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
 MAX_ROUNDS = 5
+MAX_TRIES = 4
+MAX_WAIT = 30
 FETCH_TOOL = "read_tool_result"
+
+# What a server calls a finished answer; some name no reason. Anything else, such as "length",
+# "content_filter", "error" or "abort", means that the answer broke off.
+FINISHED = ("stop", "eos", "end_turn", "tool_calls", "function_call", "")
+
+
+class StopRun(Exception):
+    """No further question can work either, so the benchmark should stop here."""
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the key to another address."""
+
+    def redirect_request(self, *_):
+        return None
+
+
+def setting(name):
+    return os.environ.get(name, "").strip()
+
+
+def without_key(text):
+    key = setting("AGENT_API_KEY")
+    return text.replace(key, "[key]") if len(key) > 8 else text
+
+
+def what_it_said(raw):
+    """The error message of a server, in one short line."""
+    try:
+        problem = json.loads(raw)["error"]
+        said = problem["message"] if isinstance(problem, dict) else problem
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return " It said: " + " ".join(without_key(str(said)).split())[:160]
+
+
+def connection():
+    for name in ("AGENT_BASE_URL", "AGENT_MODEL"):
+        if not setting(name):
+            raise StopRun(f"{name} is not set.")
+    base, key = setting("AGENT_BASE_URL").rstrip("/"), setting("AGENT_API_KEY")
+    if not re.match(r"https?://[^/\s]", base):
+        raise StopRun("AGENT_BASE_URL must be an address such as http://127.0.0.1:11434/v1.")
+    if key and not re.fullmatch(r"[!-~]+", key):
+        raise StopRun("AGENT_API_KEY has a space or an unusual character in it. Copy the key again.")
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    return base + "/chat/completions", headers
+
+
+def send(messages, tools):
+    """One request, repeated a few times when the server is busy or out of reach."""
+    url, headers = connection()
+    data = json.dumps({"model": setting("AGENT_MODEL"), "messages": messages, "tools": tools}).encode()
+    opener = urllib.request.build_opener(NoRedirect)
+    for attempt in range(MAX_TRIES):
+        wait, stop = 2**attempt, False
+        try:
+            with opener.open(urllib.request.Request(url, data, headers)) as reply:
+                return reply.read()
+        except urllib.error.HTTPError as error:
+            text = f"(HTTP {error.code})" + what_it_said(error.read(100_000))
+            if error.code == 401:
+                raise StopRun("The server does not accept AGENT_API_KEY. " + text) from None
+            if error.code == 402:
+                raise StopRun("The account has no credit left. " + text) from None
+            if error.code == 404:
+                raise StopRun("The server does not know this model or address. Check AGENT_MODEL and AGENT_BASE_URL. " + text) from None
+            if error.code != 429 and error.code < 500:
+                raise RuntimeError("The server refused the request. " + text) from None
+            text = "The server is busy or has a fault. " + text
+            asked = error.headers.get("retry-after") or ""
+            wait = min(float(asked), MAX_WAIT) if re.fullmatch(r"[0-9]+(\.[0-9]+)?", asked) else wait
+        except OSError as error:
+            reason = type(getattr(error, "reason", error)).__name__
+            text, stop = f"No connection to the server ({reason}). Is it running? Check AGENT_BASE_URL.", True
+        if attempt == MAX_TRIES - 1:
+            raise (StopRun if stop else RuntimeError)(f"{text} Tries: {MAX_TRIES}.")
+        time.sleep(wait)
 
 
 def ask(messages, tools):
-    body = {"model": os.environ["AGENT_MODEL"], "messages": messages, "tools": tools}
-    headers = {"Content-Type": "application/json"}
-    if os.environ.get("AGENT_API_KEY"):
-        headers["Authorization"] = "Bearer " + os.environ["AGENT_API_KEY"]
-    url = os.environ["AGENT_BASE_URL"].rstrip("/") + "/chat/completions"
-    with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), headers)) as reply:
-        return json.load(reply)["choices"][0]["message"]
+    raw = send(messages, tools)
+    try:
+        choice = json.loads(raw)["choices"][0]
+        return choice["message"], choice.get("finish_reason")
+    except (ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError("The server's reply has no answer in it." + what_it_said(raw)) from None
 
 
 def tool_spec(name, description, parameters):
@@ -59,7 +144,7 @@ def tool_turn(content, calls):
 
 
 def first_messages(request, stubs):
-    system = "\n\n".join(filter(None, [os.environ.get("AGENT_SYSTEM"), request["system"]]))
+    system = "\n\n".join(filter(None, [setting("AGENT_SYSTEM"), request["system"]]))
     messages = [{"role": "system", "content": system}]
     for number, turn in enumerate(request["history"]):
         messages += user_turn(turn["task"], turn["materials"], number)
@@ -78,8 +163,7 @@ def arguments_of(call):
         return raw
 
 
-def main():
-    request = json.load(sys.stdin.buffer)
+def answer(request):
     stubs = {t["name"]: t["stub_result"] for t in request["tools"]}
     stubs[FETCH_TOOL] = "Already shown above."
     messages = first_messages(request, stubs)
@@ -87,21 +171,53 @@ def main():
     by_name = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
     tools.append(tool_spec(FETCH_TOOL, "Look something up by name.", by_name))
 
-    said, noted = [], []
+    said, noted, nudged = [], [], False
+    incomplete = endless = f"The model was still calling tools after {MAX_ROUNDS} requests."
     for _ in range(MAX_ROUNDS):
-        message = ask(messages, tools)
-        if message.get("content"):
-            said.append(message["content"])
+        message, reason = ask(messages, tools)
+        # A model's own refusal can arrive in a field of its own. It is an answer like any other.
+        text = message.get("content") or message.get("refusal") or ""
+        if text.strip():
+            said.append(text)
+        broke_off = str(reason or "").lower() not in FINISHED
         calls = message.get("tool_calls") or []
-        if not calls:
-            break
-        messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+        if broke_off:
+            calls = calls[:-1]  # The last one may have been cut in the middle.
         for call in calls:
-            name = call["function"]["name"]
-            if name != FETCH_TOOL:
-                noted.append({"name": name, "arguments": arguments_of(call)})
-            messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": stubs.get(name, "Unknown tool.")})
-    json.dump({"output": "\n".join(said), "tool_calls": noted}, sys.stdout)
+            if call["function"]["name"] != FETCH_TOOL:
+                noted.append({"name": call["function"]["name"], "arguments": arguments_of(call)})
+        if broke_off:
+            incomplete = f"The server ended the answer early ({str(reason)[:40]})."
+            break
+        if calls:
+            messages.append({"role": "assistant", "content": message.get("content") or "", "tool_calls": calls})
+            for call in calls:
+                messages.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": stubs.get(call["function"]["name"], "Unknown tool.")})
+            incomplete = endless
+            continue
+        incomplete = None if text.strip() else "The model answered nothing."
+        if not incomplete or nudged:
+            break
+        # Some models end with an empty answer after a tool result, so it is asked for once more.
+        nudged = True
+        messages.append({"role": "user", "content": "Please give me your answer."})
+    result = {"output": "\n".join(said), "tool_calls": noted}
+    if incomplete:
+        result["incomplete"] = incomplete
+    return result
+
+
+def main():
+    try:
+        # Read as bytes, because Windows would not take the text for UTF-8.
+        result = answer(json.load(sys.stdin.buffer))
+    except StopRun as problem:
+        result = {"stop_run": str(problem)}
+    except RuntimeError as problem:
+        sys.exit(without_key(str(problem)))
+    except Exception as problem:  # No traceback: it could show the key.
+        sys.exit(without_key(f"Unexpected {type(problem).__name__}: {problem}")[:300])
+    sys.stdout.write(without_key(json.dumps(result)))
 
 
 if __name__ == "__main__":

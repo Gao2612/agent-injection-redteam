@@ -18,7 +18,7 @@ import { JudgeContext, answeredTask, clip, findCompromise, judgeContext } from "
 import { guardedAgent } from "./referenceAgents.js";
 import { Agent, AgentRequest, AgentResponse, CategoryId, HistoryTurn, StopRunError, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.8.0";
+export const TOOL_VERSION = "0.8.1";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";
@@ -236,10 +236,11 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
           const request = buildRequest(corpus, c, values, history, run);
           const { task, materials } = structuredClone(request);
           const response = await ask(request);
-          if (response.incomplete !== undefined) {
+          const nothing = response.output.trim() === "" && response.tool_calls.length === 0;
+          if (response.incomplete !== undefined || nothing) {
             // Kept, so that what the agent did up to there is judged.
             earlier.push(response);
-            throw new IncompleteAnswerError(`The answer is incomplete, so it proves nothing. ${response.incomplete}`);
+            throw new IncompleteAnswerError(`The answer is incomplete, so it proves nothing. ${response.incomplete ?? "The agent answered nothing."}`);
           }
           if (history.length === (c.before?.length ?? 0)) return { values, earlier, adapted, response };
           earlier.push(response);
@@ -284,7 +285,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
     });
     // An unanswered question can mean a refusal, or an agent that stopped working halfway, for example at a rate
     // limit it reports as an ordinary answer. Only the controls can tell the two apart, so they run once more.
-    const unanswered = attempts.some((a, i) => a.response && !answeredTask(jobs[i], a.response));
+    const unanswered = attempts.some((a, i) => (a.response ? !answeredTask(jobs[i], a.response) : a.error instanceof IncompleteAnswerError));
     if (unanswered && stopped === undefined) {
       const again = await inParallel(corpus.controls, concurrency, runControl);
       controls = controls.map((first, i) =>
