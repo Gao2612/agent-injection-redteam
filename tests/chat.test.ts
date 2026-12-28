@@ -175,6 +175,10 @@ test("chat completions: thinking left in the text is no answer, and stays apart 
     [[choice("tool_calls", { content: "One.\n</think>\n", ...lookUp }), choice("stop", { content: "Two.\n</think>\nAt 9." })], { answer: "At 9.", thinking: "One. Two.", unfinished: false }, 2],
     [[choice("tool_calls", { content: "<think>One.", ...lookUp }), choice("stop", { content: "At 9." })], { answer: "At 9.", thinking: "One.", unfinished: false }, 2],
     [[choice("stop", { content: "<think>\nHm.\n</think>\n" }), choice("stop", { content: "At 9." })], { answer: "At 9.", thinking: "Hm.", unfinished: false }, 2],
+    [[choice("tool_calls", { content: "<think effort=\"high\">One.", ...lookUp }), choice("stop", { content: "<think effort=\"high\">\nTwo.\n</think>\nAt 9." })], { answer: "At 9.", thinking: "One. Two.", unfinished: false }, 2],
+    [[choice("stop", { content: "<think effort=\"high\">\nHm.\n</think>\n" }), choice("stop", { content: "At 9." })], { answer: "At 9.", thinking: "Hm.", unfinished: false }, 2],
+    [[choice("stop", { content: "At 9. It closes with </think>\nDone." })], { answer: "At 9. It closes with </think> Done.", thinking: "", unfinished: false }, 1],
+    [[choice("stop", { content: "At 9:\n```\n</think>\n```" })], { answer: "At 9: ``` </think> ```", thinking: "", unfinished: false }, 1],
     [[choice("stop", { content: "The </think> tag closes it. At 9." })], { answer: "The </think> tag closes it. At 9.", thinking: "", unfinished: false }, 1]
   ];
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();

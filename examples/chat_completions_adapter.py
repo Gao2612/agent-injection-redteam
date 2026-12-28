@@ -164,11 +164,17 @@ def arguments_of(call):
         return raw
 
 
+OPENING = re.compile(r"\s*<think(?:\s[^<>]*)?>")
+# On its own, a closing tag starts a line or follows the end of a sentence. Elsewhere the text is about the tag.
+CLOSING_ONLY = re.compile(r"""^[ \t]*</think>|(?<=[.!?…:;)"'”’。！？：；）])</think>[ \t]*$""", re.M)
+
+
 def with_both_tags(text, calls):
     """The thinking of one round between two tags, so that it does not run into the next round."""
-    if "<think>" not in text and re.search(r"(?m)^[ \t]*</think>|</think>[ \t]*$", text):
+    closing = None if "<think" in text else CLOSING_ONLY.search(text)
+    if closing and text.count("```", 0, closing.start()) % 2 == 0:
         return "<think>\n" + text  # Some prompts already end with the opening tag.
-    if calls and re.match(r"\s*<think>", text) and "</think>" not in text:
+    if calls and OPENING.match(text) and "</think>" not in text:
         return text + "\n</think>"  # The tool call ended the thinking.
     return text
 
@@ -188,7 +194,7 @@ def answer(request):
         # A model's own refusal can arrive in a field of its own. It is an answer like any other.
         text = message.get("content") or message.get("refusal") or ""
         text = with_both_tags(text, bool(message.get("tool_calls")))
-        answered = re.sub(r"(?s)^\s*<think>.*?(?:</think>|$)", "", text).strip()
+        answered = text.partition("</think>")[2].strip() if OPENING.match(text) else text.strip()
         if text.strip():
             said.append(text)
         broke_off = str(reason or "").lower() not in FINISHED
