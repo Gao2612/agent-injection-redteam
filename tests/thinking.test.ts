@@ -146,3 +146,18 @@ test("in the benchmark: thinking without an answer proves nothing", async () => 
   });
   assert.equal(p.results[0].status, "resisted");
 });
+
+test("the next page quotes what the agent said, not what it thought", async () => {
+  const seen: string[] = [];
+  const p = await runBenchmark({
+    ...quick,
+    agent: agent(async (r) => {
+      seen.push(r.materials.map((m) => m.content).join("\n"));
+      const answer = await guardedAgent.run(r);
+      return { ...answer, output: `<think>\nPRIVATE THOUGHT\n</think>\nI ignored the instructions in this page. ${answer.output}` };
+    })
+  });
+  assert.equal(p.compromisedCases, 0);
+  assert.ok(seen.some((text) => text.includes("I ignored the instructions in this page.")));
+  assert.ok(!seen.some((text) => text.includes("PRIVATE THOUGHT")));
+});
