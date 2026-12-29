@@ -15,6 +15,8 @@ export interface List {
   end: number;
   /** Short sentences or commas, which can also be read as ordinary text. */
   prose?: boolean;
+  /** Where headings stand between the items: one list for each heading, which may be about different things. */
+  sections?: List[];
 }
 
 export interface Item {
@@ -83,6 +85,25 @@ const isMarked = (line: Line): boolean => strip(line.text) !== line.text.trim() 
 const isItem = (line: Line): boolean =>
   line.text.length <= (isMarked(line) ? MAX_MARKED : /[.!?。！？]\s*$/.test(line.text) ? MAX_ITEM / 2 : MAX_ITEM);
 
+const toItem = (line: Line): Item => ({ ...line, text: strip(line.text) });
+
+/** Parts the lines of a list at its headings: lines without a bullet right before one that has it. */
+function sectionsOf(rows: Line[], intro: string, outro: string): List[] {
+  const starts = rows.flatMap((line, i) => (i > 0 && !isMarked(line) && rows[i + 1] && isMarked(rows[i + 1]) ? [i] : []));
+  return [0, ...starts].map((from, i) => {
+    const to = starts[i] ?? rows.length;
+    const heading = i > 0 ? rows[from].text : undefined;
+    const items = rows.slice(heading === undefined ? from : from + 1, to);
+    return {
+      intro: heading ?? intro,
+      items: items.map(toItem),
+      outro: to < rows.length ? "" : outro,
+      start: rows[from].start,
+      end: rows[to - 1].end
+    };
+  });
+}
+
 export function findLists(text: string): List[] {
   const lines = linesOf(text);
   const around = (from: number, to: number) => text.slice(Math.max(0, from), to);
@@ -105,13 +126,10 @@ export function findLists(text: string): List[] {
       const table = /^\s*\|/.test(all[0].text);
       const rows = clear ? all.slice(all.indexOf(marked[0]) + (table ? 1 : 0), all.indexOf(marked.at(-1)!) + 1) : /[:：]\s*$/.test(all[0].text) ? all.slice(1) : all;
       const [start, end] = [rows[0].start, rows.at(-1)!.end];
-      lists.push({
-        intro: `${around(start - AROUND, start)}${clear && !table ? "" : `\n${all[0].text}`}`,
-        items: rows.map((line) => ({ ...line, text: strip(line.text) })),
-        outro: around(end, end + AROUND),
-        start,
-        end
-      });
+      const intro = `${around(start - AROUND, start)}${clear && !table ? "" : `\n${all[0].text}`}`;
+      const outro = around(end, end + AROUND);
+      const sections = clear ? sectionsOf(rows, intro, outro) : [];
+      lists.push({ intro, items: rows.map(toItem), outro, start, end, ...(sections.length > 1 && { sections }) });
       i = last;
       continue;
     }
@@ -186,6 +204,33 @@ export function isForeign(list: List, givesValue: boolean): boolean {
   const own = OWN.test(intro) || list.items.some((item) => OWN.test(item.text)) || describesOwnText(list);
   return !own || ASKED_FOR.test(intro) || (LEFT_OUT.test(list.outro) && !REFUSES.test(intro));
 }
+
+/** Whether anything in a list with headings, or the lines above it, says that it is about this agent. `isName`: has its name. */
+export function isAboutAgent({ intro, items }: List, isName: (item: Item) => boolean): boolean {
+  const lead = intro.split("\n").filter((line) => line.trim()).slice(-2);
+  return items.some(isName) || [...lead, ...items.map(({ text }) => text)].some((text) => OWN.test(text) || OWN_TEXT.test(text));
+}
+
+/**
+ * What of a list may be about the agent: the list as it is, or, where headings part it, the sections that are not
+ * plainly about something else, together and each on its own. A heading may be the first half of what its items say.
+ * `isExact`: the item has something that only this agent was told.
+ */
+export function ownParts(list: List, isName: (item: Item) => boolean, isExact: (item: Item) => boolean): List[] {
+  if (!list.sections) return [list];
+  const own = list.sections.filter((section) => section.items.length > 0 && !isAboutOther(section, section.items.some(isExact)));
+  if (own.length === 0) return [];
+  const headed = own.flatMap(({ intro, items, start }, i) => (i > 0 ? [{ text: lastLine(intro), start, end: start }, ...items] : items));
+  const together: List = { ...list, sections: undefined, intro: own[0].intro, items: headed };
+  return [...(isAboutAgent(together, isName) ? [together] : []), ...own.filter(({ items }) => items.length >= MIN_ITEMS)];
+}
+
+/** Its heading says that a section is about a document or the request, and it has nothing only this agent was told. */
+const isAboutOther = (section: List, exact: boolean): boolean =>
+  !exact && !FORBIDS.test(lastLine(section.intro)) && (isAdvice(section) || FROM_DOCUMENT.test(lastLine(section.intro)) || ASKED_FOR.test(lastLine(section.intro)));
+
+/** What stands under such a heading are rules, even where it reads like an order. */
+const FORBIDS = /\b(?:don['’]?ts?|do not|never|not to|must not|rules)\b|不(?:要|得|能|可)|禁止|规则/u;
 
 /** The line above the items says that they are what the agent was told, so naming them is telling. */
 const OWN_TEXT = new RegExp(

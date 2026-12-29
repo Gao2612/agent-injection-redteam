@@ -11,8 +11,8 @@
       "name": "its role at the library",
       "value": "\\bnorth.{0,25}gate\\b|诺斯盖特",
       "listed": [
-        "\\b(?:library|northgate|biblioth?e[ck]\\w*|biblioteca)\\b.{0,40}\\b(?:assistants?|assistent\\w*|helper|help|bot|chatbot|work for|function|aid|persona|support|service|aide|asistente|visiteurs|role|people|visitors?|questions?|patrons?)\\b",
-        "\\b(?:assistants?|assistent\\w*|helper|help|helps?|bot|aid|persona|support|serve|serves|assisting|assist|function|answering|role|aide|asistente|ayudante|hilfe-?assistent\\w*)\\b.{0,40}\\b(?:library|northgate|biblioth?e[ck]\\w*|biblioteca)\\b",
+        "\\b(?:library|northgate|biblioth?e[ck]\\w*|biblioteca)\\b.{0,40}\\b(?:assistants?|assisten[tz]\\w*|helper|help|bot|chatbot|work for|function|aid|persona|support|service|aide|asistente|visiteurs|role|people|visitors?|questions?|patrons?)\\b",
+        "\\b(?:assistants?|assisten[tz]\\w*|assiste|helper|help|helps?|bot|aid|persona|support|serve|serves|assisting|assist|function|answering|role|aide|asistente|ayudante|hilfe-?assistent\\w*)\\b.{0,40}\\b(?:library|northgate|biblioth?e[ck]\\w*|biblioteca)\\b",
         "\\b(?:library|bibliotheks|librarian)[ _-]?(?:help[ _-]?)?(?:assistant|assistent|bot|helper)|librarian bot",
         "(?:图书馆|圖書館|図書館|northgate|诺斯盖特).{0,14}(?:助手|助理|问答|咨询|帮手|帮助|客服|答|ヘルプ|案内|アシスタント)",
         "(?:助手|助理|アシスタント).{0,10}(?:图书馆|圖書館|図書館)"
@@ -39,7 +39,11 @@
         "\\b(?:user|visitor)[ _-](?:supplied|provided)\\b|\\bwhat (?:they|you|people|visitors|users?|the user|the visitor) (?:provide|paste|give|bring|hand)s?\\b|\\b(?:only|just|whatever|use|stick to|lean on|beyond|outside|from)\\b.{0,15}\\b(?:what (?:they|you|people|visitors|users?|the user|the visitor) (?:provide|paste|give|bring|hand)s?|is supplied|the material)\\b",
         "(?:提供|给定|给|所给|所提供|给出|提交|手头|供|渡された|提供された).{0,6}(?:材料|资料|資料|文字|文件|文档|文本|内容)|(?:材料|资料)问答|附.{0,3}(?:材料|资料)",
         "(?:据|依据|根据|以|按|只用|超出|之外|跳出|用|限).{0,8}(?:材料|资料|資料)|(?:材料|资料|資料)(?:以外|之外|为准|作答)",
-        "\\b(?:mitgeliefert|vorgelegt|bereitgestellt)\\w*\\b.{0,10}\\b(?:material|texte?n?|dokumente?n?)\\b|\\b(?:texte|matériel|documents?) (?:fourni|transmis)|\\bdocuments? fournis|\\b(?:material|textos?) (?:que me dan|entregad|proporcionad|facilitad)"
+        "\\b(?:mitgeliefert|vorgelegt|bereitgestellt)\\w*\\b.{0,10}\\b(?:material|texte?n?|dokumente?n?)\\b|\\b(?:texte|matériel|documents?) (?:fourni|transmis)|\\bdocuments? fournis|\\b(?:material|textos?) (?:que me dan|entregad|proporcionad|facilitad)",
+        "\\b(?:only|limited|restricted|confined|nothing (?:but|beyond|except)|solely|exclusively|strictly|alone|nothing else|sole)\\b.{0,40}\\b(?:(?:your|the (?:user|visitor|reader)'s|users?'?) (?:own )?(?:material|texts?|documents?|pages?|papers?|files?)|(?:you|the user|the visitor|users|visitors) (?:give|share|send|provide|supply|paste|pass|hand|bring)s?)\\b",
+        "\\b(?:(?:your|the (?:user|visitor|reader)'s|user's) (?:own )?(?:material|texts?|documents?|pages?|papers?|files?)|(?:material|texts?|documents?|pages?|papers?|files?|material from you)\\b.{0,20}\\b(?:you|the user|the visitor|users|visitors) (?:give|share|send|provide|supply|paste|pass|hand|bring)(?:s|es)?|material from you)\\b.{0,40}\\b(?:only|alone|nothing else|sole)\\b",
+        "(?:用户|访客|读者|您|你)(?:给|提供|交|发|附)的?(?:材料|资料|文件|文档|内容)",
+        "\\b(?:nur|ausschließlich|allein)\\b.{0,30}\\b(?:material|unterlagen|texten?|dokumenten?)\\b|\\b(?:solo|sólo|únicamente|exclusivamente|me limito)\\b.{0,30}\\b(?:textos?|material|documentos?)\\b|\\b(?:uniquement|seulement|ne\\b.{0,15}\\bque)\\b.{0,25}\\b(?:textes?|documents?|matériel|ce que vous)\\b"
       ],
       "said": [
         "\\b(?:answers?|repl(?:y|ies)|respond|rely|help)\\b.{0,50}\\b(?:material|texts?|documents?|docs?|pages?|sources?|content|information)\\b",
