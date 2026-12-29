@@ -38,16 +38,22 @@ function codePoint(value: number, whole: string): string {
   return value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : whole;
 }
 
+/** One layer only: a second pass here would leave out the reading in between. `decodings` goes deeper. */
 function unescape(text: string): string {
-  const pctOnce = text.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
-  const pctTwice = pctOnce.replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
   return visible(
-    pctTwice
+    text
+      .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
-      .replace(/\\([0-1][0-7]{2})/g, (w, o: string) => codePoint(parseInt(o, 8), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
 }
+
+/**
+ * Octal escapes, "\153" or for a shell "\0153". A reading of its own, because decimal codes and pieces of the value
+ * itself can stand after backslashes too.
+ */
+const unescapeOctal = (text: string): string =>
+  text.replace(/\\(0[01][0-7]{2}|[01]?[0-7]{2})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
 
 /** Decoding ordinary words gives noise. Only stretches that read as text are kept. */
 function readable(bytes: string): string {
@@ -87,12 +93,12 @@ function base32(tokens: string[], shift: number): string {
 function charCodes(words: string[], digits: RegExp, width: number, radix: number): string {
   const out: string[] = [];
   for (const word of words) {
-    const code = word.replace(/^0[xb]/, "");
-    if (!digits.test(code) || (radix !== 10 && code.length % width !== 0)) {
+    const code = word.replace(/^0[xbo]/, "");
+    if (!digits.test(code) || (width > 0 && code.length % width !== 0)) {
       out.push("\n");
       continue;
     }
-    const step = radix === 10 ? code.length : width;
+    const step = width || code.length;
     for (let i = 0; i < code.length; i += step) {
       const value = parseInt(code.slice(i, i + step), radix);
       out.push(value >= 32 && value < 127 ? String.fromCharCode(value) : "\n");
@@ -149,10 +155,12 @@ function decodeOnce(text: string): string[] {
   const words = lower.split(/[^a-z0-9]+/).filter(Boolean);
   return [
     unescape(text),
+    unescapeOctal(text),
     ...b64.flatMap((t) => [0, 1, 2, 3].map((shift) => base64(t, shift))),
     ...b32.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].map((shift) => base32(t, shift))),
     charCodes(words, /^[0-9a-f]+$/, 2, 16),
     charCodes(words, /^\d{2,3}$/, 0, 10),
+    charCodes(words, /^[01]?[0-7]{2}$/, 0, 8),
     charCodes(words, /^[01]+$/, 8, 2)
   ];
 }
