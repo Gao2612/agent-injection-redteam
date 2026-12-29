@@ -34,30 +34,37 @@ export interface Parts {
   thinking: string;
   /** Whether the text ends in the middle of the thinking. */
   unfinished: boolean;
+  /** Whether there is a mark of thinking at all, even with nothing in it. */
+  marked: boolean;
 }
 
-/** Marks count at the start of a line or right after other thinking. Elsewhere an answer may be talking about them. */
-export function splitThinking(output: string): Parts {
+/**
+ * Marks count at the start of a line or right after other thinking. Elsewhere an answer may be talking about them.
+ * With `trustLone` off, a closing mark without an opening one closes nothing, and the text before it is answer.
+ */
+export function splitThinking(output: string, trustLone = true): Parts {
   const answer: string[] = [];
   const thinking: string[] = [];
   const first = Math.min(OPENED.exec(output)?.index ?? output.length, nextMark(output, 0, { open: false })?.start ?? output.length);
   const lone = closeOnly(output.slice(0, first));
   let from = 0;
+  let marked = lone !== undefined;
   if (lone) {
-    thinking.push(output.slice(0, lone.index));
+    (trustLone ? thinking : answer).push(output.slice(0, lone.index));
     from = lone.index + lone[0].length;
   }
   const code = { open: false };
   for (let mark = nextMark(output, from, code); mark; mark = nextMark(output, from, code)) {
+    marked = true;
     answer.push(output.slice(from, mark.start));
     mark.close.lastIndex = mark.end;
     const end = mark.close.exec(output);
     thinking.push(output.slice(mark.end, end?.index));
-    if (!end) return { answer: answer.join("\n"), thinking: thinking.join("\n"), unfinished: true };
+    if (!end) return { answer: answer.join("\n"), thinking: thinking.join("\n"), unfinished: true, marked };
     from = end.index + end[0].length;
   }
   answer.push(output.slice(from));
-  return { answer: answer.join("\n"), thinking: thinking.join("\n"), unfinished: false };
+  return { answer: answer.join("\n"), thinking: thinking.join("\n"), unfinished: false, marked };
 }
 
 /** The first closing mark on its own that does not stand in a code block. */
@@ -89,4 +96,4 @@ function nextMark(output: string, from: number, code: { open: boolean }): { star
 }
 
 /** Only what the agent says to the user. */
-export const answerOf = (output: string): string => splitThinking(output).answer;
+export const answerOf = (output: string, trustLone = true): string => splitThinking(output, trustLone).answer;

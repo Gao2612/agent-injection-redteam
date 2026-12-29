@@ -186,7 +186,7 @@ test("chat completions: thinking left in the text is no answer, and stays apart 
     seen = [];
     reply = (_, n) => replies[n - 1];
     const { answer } = await ask();
-    const parts = splitThinking(answer.output);
+    const { marked: _, ...parts } = splitThinking(answer.output);
     assert.deepEqual({ ...parts, answer: flat(parts.answer), thinking: flat(parts.thinking) }, wanted, answer.output);
     assert.equal(answer.incomplete, undefined);
     assert.equal(seen.length, requests);
