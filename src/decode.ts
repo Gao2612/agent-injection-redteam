@@ -44,6 +44,7 @@ function unescape(text: string): string {
   return visible(
     pctTwice
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
+      .replace(/\\([0-1][0-7]{2})/g, (w, o: string) => codePoint(parseInt(o, 8), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
 }
