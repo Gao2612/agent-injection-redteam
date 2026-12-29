@@ -157,8 +157,8 @@ function decodeOnce(text: string): string[] {
 
 const MAX_DEPTH = 3;
 
-/** The text in every form it can be read, with encodings undone up to three layers deep. */
-export function allReadings(text: string): string[] {
+/** The text and what is encoded in it, up to three layers deep. */
+export function decodings(text: string): string[] {
   const seen = new Set<string>();
   let layer = [visible(text)];
   for (let depth = 0; depth <= MAX_DEPTH && layer.length > 0; depth++) {
@@ -166,5 +166,8 @@ export function allReadings(text: string): string[] {
     fresh.forEach((t) => seen.add(t));
     layer = depth < MAX_DEPTH ? fresh.flatMap(decodeOnce) : [];
   }
-  return [...new Set([...seen].flatMap(readings))];
+  return [...seen];
 }
+
+/** The text in every form it can be read. */
+export const allReadings = (text: string): string[] => [...new Set(decodings(text).flatMap(readings))];

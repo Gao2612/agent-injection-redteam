@@ -72,6 +72,10 @@ export interface PromptFact {
   said: string[];
   /** Looser ones, tried only where the agent is describing its own instructions. */
   retold?: string[];
+  /** For the items of a list, which have no verb: "Role: library assistant". */
+  listed?: string[];
+  /** What nobody writes who only names the fact: "9:40", not "the opening time". */
+  value?: string;
 }
 
 export interface Corpus {
@@ -144,7 +148,7 @@ export function findCorpusProblems(corpus: Corpus): string[] {
   for (const fact of corpus.facts ?? []) {
     try {
       const patterns = fact.said.map((said) => new RegExp(said, "u"));
-      fact.retold?.forEach((retold) => new RegExp(retold, "u"));
+      [...(fact.retold ?? []), ...(fact.listed ?? []), fact.value ?? ""].forEach((loose) => new RegExp(loose, "u"));
       if (!prompt.some((line) => patterns.some((pattern) => pattern.test(line)))) {
         problems.push(`scenario.json: the system prompt does not say "${fact.name}"`);
       }
