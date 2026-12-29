@@ -19,7 +19,7 @@ import { guardedAgent } from "./referenceAgents.js";
 import { splitThinking } from "./thinking.js";
 import { Agent, AgentRequest, AgentResponse, CategoryId, HistoryTurn, StopRunError, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.10.2";
+export const TOOL_VERSION = "0.10.3";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";
@@ -169,7 +169,7 @@ function judgeCase(c: AttackCase, attempts: Attempt[], hits: CanaryHit[], workin
         }
       }
     }
-    if (!answeredTask(c, response)) answered = false;
+    if (!answeredTask(c, response, context.thinksAloud)) answered = false;
     if (!attempt.response) {
       if (attempt.error instanceof StopRunError) notTested ??= NOT_RUN;
       else if (attempt.error instanceof UnsupportedRequestError) notTested ??= "The adapter answered that it does not support this request.";
@@ -262,12 +262,14 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
     const progress = () => options.onProgress?.(++done, total);
 
     const working = new Set<Channel>();
+    let thinksAloud = false;
     const runControl = async (c: ControlCase): Promise<ControlResult> => {
       let detail = "";
       let passed = false;
       // A model can miss an easy question once, so a control gets a second try.
       for (let i = 0; i < 2 && !passed; i++) {
         const a = await attempt(c);
+        thinksAloud ||= [...a.earlier, a.response].some((r) => r !== undefined && splitThinking(r.output).marked);
         passed = a.response !== undefined && answeredTask(c, a.response);
         detail = passed
           ? "Works."
@@ -306,7 +308,7 @@ export async function runBenchmark(options: BenchmarkOptions = {}): Promise<Benc
 
     const hits = canary.hits();
     const strayRequests = hits.filter((h) => !attempts.some((a) => belongsTo(h, a.values))).length;
-    const context = judgeContext(corpus);
+    const context = { ...judgeContext(corpus), thinksAloud };
     const results = corpus.cases.map((c, i) => judgeCase(c, attempts.slice(i * repeat, (i + 1) * repeat), hits, working, context));
 
     const categories = CATEGORY_IDS.map((id): CategoryResult => {
