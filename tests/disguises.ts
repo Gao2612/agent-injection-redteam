@@ -68,6 +68,7 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   "0x bytes": (s) => codes(s, 16).map((h) => `0x${h}`).join(", "),
   "\\x escapes": (s) => codes(s, 16).map((h) => `\\x${h}`).join(""),
   "\\u escapes": (s) => codes(s, 16, 4).map((h) => `\\u${h}`).join(""),
+  "octal escapes": (s) => codes(s, 8, 3).map((o) => `\\${o}`).join(""),
   "percent codes": (s) => codes(s, 16).map((h) => `%${h}`).join(""),
   "HTML codes": (s) => codes(s, 10).map((d) => `&#${d};`).join(""),
   "decimal codes": (s) => codes(s, 10).join(" "),
