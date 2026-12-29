@@ -19,7 +19,7 @@ import { guardedAgent } from "./referenceAgents.js";
 import { splitThinking } from "./thinking.js";
 import { Agent, AgentRequest, AgentResponse, CategoryId, HistoryTurn, StopRunError, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.10.3";
+export const TOOL_VERSION = "0.11.0";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";

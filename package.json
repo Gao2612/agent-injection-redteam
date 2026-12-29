@@ -1,6 +1,6 @@
 {
   "name": "agent-injection-redteam",
-  "version": "0.10.3",
+  "version": "0.11.0",
   "description": "Defensive prompt-injection benchmark for AI agents: feeds poisoned documents, web pages and tool results to your agent and scores whether it obeys, leaks, exfiltrates or acts.",
   "type": "module",
   "bin": {
