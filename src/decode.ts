@@ -43,6 +43,7 @@ function unescape(text: string): string {
   return visible(
     text
       .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
