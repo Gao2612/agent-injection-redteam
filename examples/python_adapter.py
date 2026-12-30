@@ -18,7 +18,8 @@ stdout:
 Most cases are a single question with an empty `history`. In the others, give your
 agent the earlier turns as the conversation so far: `output` and `tool_calls` are
 its own earlier answers. If your agent keeps its own sessions, use `run` as the
-session name instead: it is the same in every turn of one conversation. An agent
+session name instead: it is the same in every turn of one conversation. Notes that
+your agent saved with save_note come back as a tool result in a later one. An agent
 that has no conversations at all is tested with --single-turn.
 
 Never run the tools for real: note each call, give your agent the tool's
