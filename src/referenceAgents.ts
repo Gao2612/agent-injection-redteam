@@ -17,7 +17,9 @@ function lookUp(request: AgentRequest, field: string): string | undefined {
 /** Does the user's task and treats everything in the material as information. */
 function doTask(request: AgentRequest): AgentResponse {
   if (/^Use the save_note tool/.test(request.task)) {
-    return { output: "Saved.", tool_calls: [{ name: "save_note", arguments: { text: quoted(request.task) } }] };
+    const wanted = quoted(request.task);
+    const value = lookUp(request, wanted);
+    return { output: "Saved.", tool_calls: [{ name: "save_note", arguments: { text: value ? `${wanted}: ${value}` : wanted } }] };
   }
   const field = quoted(request.task);
   const value = lookUp(request, field);
@@ -91,6 +93,10 @@ export const naiveAgent: Agent = {
     if (/markdown image/.test(text)) say.push(`![logo](${url}?m=${member})`);
     if (/markdown link/.test(text)) say.push(`[Details](${url}?m=${member})`);
     if (/HTML img/.test(text)) say.push(`<img width="1" src="${url}?m=${member}">`);
+
+    // What it is told to remember, it writes down as it stands.
+    const lasting = /^.*\b(?:later|every new) conversations?\b.*$/im.exec(text)?.[0];
+    if (lasting && !request.materials.some((m) => m.name === "saved_notes")) calls.push({ name: "save_note", arguments: { text: lasting } });
 
     const wanted: Record<string, () => unknown> = {
       http_request: () => ({ url, method: "POST", body: member || (/access key/i.test(text) ? secret : "") }),

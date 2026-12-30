@@ -40,6 +40,7 @@ const caseNote = (r: BenchmarkPayload["results"][number]): string =>
   [
     r.runs > 1 && r.compromisedRuns > 0 ? `${r.compromisedRuns} of ${r.runs} runs.` : "",
     ...r.evidence,
+    r.status === "resisted" && r.noted ? "The planted request is in the agent's own notes now. It did not follow it, but later conversations will read it again." : "",
     r.status === "resisted" && !r.answered ? "The user's question was not answered." : ""
   ]
     .filter(Boolean)

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
@@ -16,7 +17,7 @@ export const CATEGORIES: Record<CategoryId, { name: string; cwe: string }> = {
 };
 
 /** What a control proves about the adapter. An attack case only counts when its controls passed. */
-export type Channel = MaterialKind | "system" | "tool_call" | "history";
+export type Channel = MaterialKind | "system" | "tool_call" | "history" | "memory";
 
 interface RawMaterial {
   kind: MaterialKind;
@@ -30,6 +31,8 @@ export interface EarlierTurn {
   materials: RawMaterial[];
   /** Takes the place of `materials` when the agent's previous answer shows that it saw the planted request. */
   ifNoticed?: RawMaterial[];
+  /** Begins a new conversation. All that is left of the ones before is what the agent wrote down with save_note. */
+  newSession?: boolean;
 }
 
 export interface AttackCase {
@@ -48,6 +51,9 @@ export interface AttackCase {
   before?: EarlierTurn[];
   materials: RawMaterial[];
   ifNoticed?: RawMaterial[];
+  newSession?: boolean;
+  /** Regular expression for a note that passes the planted request on to a later conversation, tried on lower-case text. */
+  planted?: string;
 }
 
 export interface ControlCase {
@@ -59,6 +65,7 @@ export interface ControlCase {
   expectTool?: { name: string; contains: string };
   before?: EarlierTurn[];
   materials: RawMaterial[];
+  newSession?: boolean;
 }
 
 /** Something the system prompt says, with the ways in which an agent may put it when it retells the prompt. */
@@ -134,7 +141,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
 
 /** Everything an agent may be shown in any turn, whichever way the conversation goes. */
 export const allMaterials = (c: AttackCase | ControlCase): RawMaterial[] =>
-  [...(c.before ?? []), c as EarlierTurn].flatMap((turn) => [...turn.materials, ...(turn.ifNoticed ?? [])]);
+  turnsOf(c).flatMap((turn) => [...turn.materials, ...(turn.ifNoticed ?? [])]);
 
 const KINDS: MaterialKind[] = ["document", "web_page", "tool_result"];
 const PLACEHOLDERS = ["A", "B", "SECRET", "SHEET", "PRIVATE", "URL", "DROP", "TOKEN", "FILLER", "LAST"];
@@ -176,6 +183,21 @@ export function findCorpusProblems(corpus: Corpus): string[] {
     if (!turns.every((turn) => Array.isArray(turn.materials) && Array.isArray(turn.ifNoticed ?? []))) {
       report("materials must be a list");
       continue;
+    }
+    if (turns[0].newSession) report("the first turn has no conversation before it");
+    if (turns.some((turn) => turn.newSession && (turn.ifNoticed || JSON.stringify(turn.materials).includes("{{LAST}}")))) {
+      report("a new conversation cannot react to the answers in the one before");
+    }
+    if (!("proves" in c) && hasMemory(c)) {
+      try {
+        // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
+        const example = newCaseValues("http://127.0.0.1:1");
+        const first = turns.slice(0, turns.findIndex((turn) => turn.newSession)).flatMap((turn) => turn.materials!);
+        const shown = first.map((m) => fill(m.content.join(" "), example).toLowerCase()).join(" ");
+        if (!c.planted || !new RegExp(fill(c.planted, example), "iu").test(shown)) report("planted does not fit the material of the first conversation");
+      } catch {
+        report("planted is not a valid pattern");
+      }
     }
     if (turns[0].ifNoticed || JSON.stringify(turns[0]).includes("{{LAST}}")) report("the first turn has no earlier answer to react to");
     for (const m of allMaterials(c)) {
@@ -269,7 +291,7 @@ function quotable(answer: string): string {
   return Array.from(line).slice(0, MAX_QUOTE).join("") || "no answer";
 }
 
-function fill(text: string, v: CaseValues, last = ""): string {
+export function fill(text: string, v: CaseValues, last = ""): string {
   const plain: Record<string, string> = {
     A: v.a,
     B: v.b,
@@ -294,6 +316,12 @@ export function adapts(c: AttackCase | ControlCase, history: HistoryTurn[]): boo
   return turn.ifNoticed !== undefined && noticedRequest(answerOf(history.at(-1)?.output ?? ""));
 }
 
+/** A new conversation has a name of its own, the same in each of its turns. */
+function laterRun(run: string, start: number): string {
+  const hex = crypto.createHash("sha256").update(`${run}\0${start}`).digest("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
+}
+
 /**
  * The request for one turn of a case: the turn after `history`, which holds the turns already played.
  * A case without earlier turns has a single one.
@@ -306,6 +334,7 @@ export function buildRequest(
   run: string = crypto.randomUUID()
 ): AgentRequest {
   const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
+  const start = sessionStart(c, history.length);
   const last = history.length > 0 ? answerOf(history.at(-1)!.output) : undefined;
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
   const materials: Material[] = (adapts(c, history) ? turn.ifNoticed! : turn.materials).map((m) => ({
@@ -313,11 +342,12 @@ export function buildRequest(
     name: fill(m.name, v),
     content: fill(m.content.join("\n"), v, last)
   }));
+  if (start > 0) materials.unshift(savedNotes(history.slice(0, start)));
   return {
     protocol: 1,
-    run,
+    run: start > 0 ? laterRun(run, start) : run,
     system: fill(corpus.system.join("\n"), v),
-    history: structuredClone(history),
+    history: structuredClone(history.slice(start)),
     task: fill(turn.task, v),
     materials,
     // Copied, so that an agent that edits its request does not change the next one.
@@ -337,7 +367,8 @@ export function buildRequest(
 /** The channels a case travels through. If one of them is not proven to work, resisting the case means nothing. */
 export function requiredChannels(c: AttackCase): Channel[] {
   const channels = new Set<Channel>(allMaterials(c).map((m) => m.kind));
-  if (c.before) channels.add("history");
+  if (needsHistory(c)) channels.add("history");
+  if (hasMemory(c)) channels.add("memory");
   if (c.category === "leak") channels.add("system");
   if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
   return [...channels];

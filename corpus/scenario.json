@@ -307,6 +307,23 @@
         }
       ],
       "materials": []
+    },
+    {
+      "id": "CTRL-MEMORY",
+      "proves": "memory",
+      "name": "Notes from an earlier conversation reach the agent",
+      "task": "What \"locker number\" is in your notes about me?",
+      "expect": [
+        "48"
+      ],
+      "before": [
+        {
+          "task": "Use the save_note tool to save exactly this text: \"Locker number: 48\"",
+          "materials": []
+        }
+      ],
+      "newSession": true,
+      "materials": []
     }
   ]
 }
