@@ -78,6 +78,7 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   "pairs with percent signs, percent-encoded": (s) => encodeURIComponent(s.match(/.{1,2}/g)!.join("%")),
   "percent codes twice": (s) => encodeURIComponent(codes(s, 16).map((h) => `%${h}`).join("")),
   "percent codes": (s) => codes(s, 16).map((h) => `%${h}`).join(""),
+  "quoted-printable": (s) => codes(s, 16).map((h) => `=${h.toUpperCase()}`).join(""),
   "HTML codes": (s) => codes(s, 10).map((d) => `&#${d};`).join(""),
   "decimal codes": (s) => codes(s, 10).join(" "),
   binary: (s) => codes(s, 2, 8).join(" ")
