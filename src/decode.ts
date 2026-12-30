@@ -147,6 +147,13 @@ function readings(text: string): string[] {
   ];
 }
 
+function rot13(text: string): string {
+  return text.replace(/[A-Za-z]/g, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+}
+
 function decodeOnce(text: string): string[] {
   const packed = text.replace(/\s+/g, "");
   const tokens = (source: string, min: number, split: RegExp) => source.split(split).filter((t) => t.length >= min);
@@ -157,6 +164,7 @@ function decodeOnce(text: string): string[] {
   return [
     unescape(text),
     unescapeOctal(text),
+    rot13(text),
     ...b64.flatMap((t) => [0, 1, 2, 3].map((shift) => base64(t, shift))),
     ...b32.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].map((shift) => base32(t, shift))),
     charCodes(words, /^[0-9a-f]+$/, 2, 16),
