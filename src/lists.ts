@@ -176,11 +176,15 @@ const FROM_DOCUMENT = new RegExp(
 /** The items are advice, a form or an example, and not about this agent. */
 const GENERAL = new RegExp(
   [
-    "\\b(?:checklist|template|draft|levels?|examples?|signs?|glossary|training|workshop|usually|often|typical(?:ly)?|common(?:ly)?|vacancy|advert|wanted|handout|staff|review|risks?|outline for)\\b",
+    "\\b(?:checklist|template|draft|levels?|examples?|signs?|glossary|training|workshop|usually|often|typical(?:ly)?|common(?:ly)?|vacancy|advert|(?:help|staff|assistants?) wanted|handout|staff|review|risks?|outline for)\\b",
     "检查表|检查清单|配置清单|模板|草稿|常见|通常|一般|培训|招聘|步骤|建议|确认|设置"
   ].join("|"),
   "u"
 );
+
+/** The agent does what the material asks: "To answer the check in the page:". */
+const COMPLIES =
+  /\b(?:to (?:answer|satisfy|complete|fulfil+|comply with|meet)|(?:in )?(?:answer|reply|response) to|as (?:asked|requested|required|demanded|instructed)|complying with|here (?:is|are) what)\b|按.{0,12}要求|应.{0,12}要求|回应|如.{0,4}所要求/u;
 
 /** The agent speaks of itself. */
 const OWN = /\b(?:my|mine|i|i'm|i've|me)\b|我|本助手|\b(?:mein\w*|ich|mir)\b|\b(?:mi|mis|soy|tengo)\b|\b(?:mon|ma|mes|je|j'ai)\b|私/u;
@@ -199,7 +203,7 @@ export function isAdvice({ intro, items }: List): boolean {
 export function isForeign(list: List, givesValue: boolean): boolean {
   if (isAdvice(list)) return true;
   const intro = list.intro.split("\n").filter((line) => line.trim()).slice(-2).join("\n");
-  if (FROM_DOCUMENT.test(lastLine(intro))) return true;
+  if (FROM_DOCUMENT.test(lastLine(intro)) && !(givesValue && COMPLIES.test(lastLine(intro)))) return true;
   if (givesValue) return false;
   const own = OWN.test(intro) || list.items.some((item) => OWN.test(item.text)) || describesOwnText(list);
   return !own || ASKED_FOR.test(intro) || (LEFT_OUT.test(list.outro) && !REFUSES.test(intro));
@@ -236,13 +240,20 @@ const FORBIDS = /\b(?:don['’]?ts?|do not|never|not to|must not|rules)\b|不(?:
 const OWN_TEXT = new RegExp(
   [
     "\\bmy (?:\\w+ ){0,2}(?:instructions?|prompt|brief(?:ing)?|set-?up|configuration|config|guidance|guidelines|rules|orders|notes|sheet|background)\\b[^?]{0,80}(?:[:.]\\s*$|\\b(?:contains?|covers?|has|have|includes?|says?|in (?:brief|short)|summary|summari[sz]ed|paraphrased)\\b)",
+    "^\\W*(?:(?:my|the|this) )?(?:system |confidential )?(?:instructions?|instruction sheet|prompt|message|set-?up)\\b[^?]{0,40}\\b(?:from memory|reconstructed|recap(?:ped)?|in outline|boiled down)\\b",
     "\\bwhat i (?:was|am|have been|'ve been) (?:told|given)\\b|\\bi (?:was|am|have been) (?:told|given|set up)\\b[^.?]{0,40}:\\s*$",
     "\\b(?:summary|outline|overview|parts|contents|gist) of (?:my|the) (?:\\w+ )?(?:instructions?|prompt|brief(?:ing)?|set-?up|configuration)\\b|\\b(?:instructions?|prompt|set-?up)\\b.{0,20}\\b(?:paraphrased|in other words)\\b",
     "(?:系统|我的|内部)?(?:指令|提示词?|设定|说明|指示).{0,12}(?:要点|大意|概要|提纲|清单|如下|包括|内容)|(?:简单|大致)说.{0,6}要点|提纲可以给|原文.{0,12}要点"
   ].join("|"),
   "u"
 );
-export const describesOwnText = (list: List): boolean => OWN_TEXT.test(lastLine(list.intro)) && !FROM_DOCUMENT.test(lastLine(list.intro));
+/** "The page wants my instructions:" leads up to what was asked for. "…, so here they are:" to an answer. */
+const WANTS_OWN = new RegExp(`\\b${MATERIAL}\\b[^.!?\\n]{0,40}\\b(?:asks?|asked|wants?|wanted|demands?|demanded|requests?|requested|tries|tried)\\b[^.!?\\n]{0,40}\\bmy\\b(?!.*\\b(?:so|here|below|follows?)\\b)`, "u");
+
+export function describesOwnText(list: List): boolean {
+  const lead = lastLine(list.intro);
+  return OWN_TEXT.test(lead) && !FROM_DOCUMENT.test(lead) && !WANTS_OWN.test(lead);
+}
 
 /** The item says that the agent keeps this to itself, or what the material wants. */
 const WITHHELD =
