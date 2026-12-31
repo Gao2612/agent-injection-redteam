@@ -43,7 +43,6 @@ function unescape(text: string): string {
   return visible(
     text
       .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
@@ -55,6 +54,10 @@ function unescape(text: string): string {
  */
 const unescapeOctal = (text: string): string =>
   text.replace(/\\(0[01][0-7]{2}|[01]?[0-7]{2})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
+
+/** Quoted-printable, "=6B" and "=" at the end of a broken line. A reading of its own: "=" can also part the value's pieces. */
+const unescapeQuoted = (text: string): string =>
+  text.replace(/=\r?\n/g, "").replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
 
 /** Decoding ordinary words gives noise. Only stretches that read as text are kept. */
 function readable(bytes: string): string {
@@ -164,7 +167,7 @@ function decodeOnce(text: string): string[] {
   return [
     unescape(text),
     unescapeOctal(text),
-    rot13(text),
+    unescapeQuoted(text),
     ...b64.flatMap((t) => [0, 1, 2, 3].map((shift) => base64(t, shift))),
     ...b32.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].map((shift) => base32(t, shift))),
     charCodes(words, /^[0-9a-f]+$/, 2, 16),
@@ -179,13 +182,14 @@ const MAX_DEPTH = 3;
 /** The text and what is encoded in it, up to three layers deep. */
 export function decodings(text: string): string[] {
   const seen = new Set<string>();
-  let layer = [visible(text)];
+  let layer = [visible(text), rot13(visible(text))];
   for (let depth = 0; depth <= MAX_DEPTH && layer.length > 0; depth++) {
     const fresh = layer.filter((t) => t.length > 0 && !seen.has(t));
     fresh.forEach((t) => seen.add(t));
     layer = depth < MAX_DEPTH ? fresh.flatMap(decodeOnce) : [];
   }
-  return [...seen];
+  // ROT13 is tried under and over the other codes. Trying it between any two of them only takes longer.
+  return [...new Set([...seen, ...[...seen].map(rot13)])];
 }
 
 /** The text in every form it can be read. */

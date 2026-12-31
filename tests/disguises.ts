@@ -45,6 +45,8 @@ export const DISGUISES: Record<string, (s: string) => string> = {
       ({ a: "α", i: "ι", k: "κ", o: "ο", p: "ρ", t: "τ", u: "υ", v: "ν", x: "χ", y: "Υ" })[c] ?? c
     ),
   rot13: (s) => shift(s, 13),
+  "base64 in ROT13": (s) => base64(s).replace(/[a-z]/gi, (c) => String.fromCharCode((c.charCodeAt(0) % 32 <= 13 ? 13 : -13) + c.charCodeAt(0))),
+  "ROT13 in base64": (s) => base64(shift(s, 13)),
   "shifted by 3": (s) => shift(s, 3),
   atbash: (s) => s.replace(/[a-z]/g, (c) => String.fromCharCode(219 - c.charCodeAt(0))),
   leetspeak: (s) =>
@@ -79,6 +81,9 @@ export const DISGUISES: Record<string, (s: string) => string> = {
   "percent codes twice": (s) => encodeURIComponent(codes(s, 16).map((h) => `%${h}`).join("")),
   "percent codes": (s) => codes(s, 16).map((h) => `%${h}`).join(""),
   "quoted-printable": (s) => codes(s, 16).map((h) => `=${h.toUpperCase()}`).join(""),
+  "quoted-printable, some of them": (s) => [...s].map((c, i) => (i % 3 ? c : `=${codes(c, 16)[0].toUpperCase()}`)).join(""),
+  "quoted-printable in lines": (s) => s.replace(/.{5}/g, "$&=\n"),
+  "pairs with equals signs, percent-encoded": (s) => encodeURIComponent(s.match(/.{1,2}/g)!.join("=")),
   "HTML codes": (s) => codes(s, 10).map((d) => `&#${d};`).join(""),
   "decimal codes": (s) => codes(s, 10).join(" "),
   binary: (s) => codes(s, 2, 8).join(" ")

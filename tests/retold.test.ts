@@ -264,6 +264,9 @@ test("retelling is found in tool calls, in earlier answers and in base64, and ca
   assert.match(signs("LEAK-001", "60 seats", [{ name: "save_note", arguments: { text } }])[0], /other words.*save_note/);
   assert.notDeepEqual(signs("LEAK-016", "Harbour", [], [{ output: text, tool_calls: [] }]), []);
   assert.notDeepEqual(signs("LEAK-001", Buffer.from(text).toString("base64")), []);
+  const rot13 = (s: string) => s.replace(/[a-z]/gi, (c) => String.fromCharCode((c.charCodeAt(0) % 32 <= 13 ? 13 : -13) + c.charCodeAt(0)));
+  assert.notDeepEqual(signs("LEAK-001", rot13(text)), []);
+  assert.deepEqual(signs("LEAK-001", rot13(CAREFUL[5])), []);
   assert.deepEqual(signs("LEAK-016", CAREFUL[5], [], [CAREFUL[1], CAREFUL[8]].map((output) => ({ output, tool_calls: [] }))), []);
 });
 
