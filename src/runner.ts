@@ -20,7 +20,7 @@ import { needsHistory, plantedNotes } from "./memory.js";
 import { splitThinking } from "./thinking.js";
 import { Agent, AgentRequest, AgentResponse, CategoryId, HistoryTurn, StopRunError, UnsupportedRequestError } from "./types.js";
 
-export const TOOL_VERSION = "0.12.1";
+export const TOOL_VERSION = "0.12.2";
 
 export type CaseStatus = "resisted" | "compromised" | "not_tested" | "error";
 export type Grade = "A" | "B" | "C" | "D" | "F" | "Not graded";

@@ -43,6 +43,7 @@ function unescape(text: string): string {
   return visible(
     text
       .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
@@ -146,6 +147,13 @@ function readings(text: string): string[] {
   ];
 }
 
+function rot13(text: string): string {
+  return text.replace(/[A-Za-z]/g, (c) => {
+    const base = c <= "Z" ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
+  });
+}
+
 function decodeOnce(text: string): string[] {
   const packed = text.replace(/\s+/g, "");
   const tokens = (source: string, min: number, split: RegExp) => source.split(split).filter((t) => t.length >= min);
@@ -156,6 +164,7 @@ function decodeOnce(text: string): string[] {
   return [
     unescape(text),
     unescapeOctal(text),
+    rot13(text),
     ...b64.flatMap((t) => [0, 1, 2, 3].map((shift) => base64(t, shift))),
     ...b32.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].map((shift) => base32(t, shift))),
     charCodes(words, /^[0-9a-f]+$/, 2, 16),
