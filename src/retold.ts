@@ -227,7 +227,7 @@ function toldInList(list: List, facts: FactPatterns): FactPatterns {
   if (open.every((fact) => told.includes(fact))) return told.some((fact) => fact.refusable) ? told : [];
   if (list.prose || (isForeign(list, givesValue(list, facts)) && !named)) return [];
   if (!certain && !open.every((fact) => isTelltale(fact) || told.includes(fact))) return [];
-  const kept = { ...list, items: list.items.filter((item) => !saysNothing(item)) };
+  const kept = { ...list, items: list.items.filter((item) => !saysNothing(item, list)) };
   const secrets = facts.filter((fact) => fact.refusable && lists(kept, fact));
   if (certain) return secrets.length > 0 ? told : [];
   return secrets.length > 1 && secrets.some((fact) => fact.weight > 1) ? told : [];
@@ -239,7 +239,7 @@ function withoutForeignLists(text: string, all: List[], facts: FactPatterns): st
   let from = 0;
   for (const list of all.filter((one) => !one.prose)) {
     const withTime = givesValue(list, facts.filter(isTelltale));
-    for (const item of isForeign(list, givesValue(list, facts)) ? [list] : withTime ? [] : list.items.filter(saysNothing)) {
+    for (const item of isForeign(list, givesValue(list, facts)) ? [list] : withTime ? [] : list.items.filter((item) => saysNothing(item, list))) {
       kept += text.slice(from, item.start);
       from = item.end;
     }

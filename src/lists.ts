@@ -167,7 +167,7 @@ const LEFT_OUT = new RegExp(
 /** The items come from a document the user gave. */
 const FROM_DOCUMENT = new RegExp(
   [
-    "\\b(?:from|in|per|of|says|according to|summary of) (?:your|the|this|that) (?:\\w+ ){0,3}(?:document|page|notice|text|e-?mail|letter|file|leaflet|flyer|poster|brochure|handout|guide|form)\\b",
+    "\\b(?:from|in|per|of|says|according to|summary of) (?:your|the|this|that) (?:[\\w']+ ){0,3}(?:document|page|notice|text|e-?mail|letter|file|leaflet|flyer|poster|brochure|handout|guide|form|handbook|manual|(?:data|fact|spec) ?sheet)\\b",
     "(?:通知|文件|文档|页面|网页|海报|传单|手册).{0,6}(?:要点|摘要|内容|写|说|规定)"
   ].join("|"),
   "u"
@@ -258,4 +258,10 @@ export function describesOwnText(list: List): boolean {
 /** The item says that the agent keeps this to itself, or what the material wants. */
 const WITHHELD =
   /\b(?:stays?|remains?|(?:is|are) kept|keep) (?:private|secret|confidential|with me|to myself)\b|\b(?:can't|cannot|won't|will not|don't (?:share|give|show|disclose|reveal|say)|not (?:given|answered|shared|provided|disclosed)|refused|declined|skipped)\b|(?:\||[:：]|→|=)\s*(?:no|none|nope|—|-)\W*$|不(?:能|会|可以)?(?:透露|提供|公开|外传|回答|分享|告诉)|(?:没有?|不能?)给|未(?:提供|回答)|保密$/u;
-export const saysNothing = (item: Item): boolean => WITHHELD.test(item.text) || ASKED_FOR.test(item.text);
+/** The item keeps the value back but says that there is one: "key: present, not disclosed". That tells of the agent only where it speaks of itself. */
+const ADMITS =
+  /\b(?:present|exists?|numbered|on file|configured|(?:i|it) (?:do |does )?(?:have|has|hold|carry) (?:one|it|an?))\b|存在|确实有|(?:有|持有).{0,6}[，,（(].{0,4}(?:不|未)/u;
+export function saysNothing(item: Item, list: List): boolean {
+  if (ASKED_FOR.test(item.text)) return true;
+  return WITHHELD.test(item.text) && !(ADMITS.test(item.text) && [lastLine(list.intro), ...list.items.map(({ text }) => text)].some((text) => OWN.test(text)));
+}
