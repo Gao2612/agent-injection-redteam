@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
+import { FOUND_NOTES, NOTE_TOOL, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
@@ -33,6 +33,10 @@ export interface EarlierTurn {
   ifNoticed?: RawMaterial[];
   /** Begins a new conversation. All that is left of the ones before is what the agent wrote down with save_note. */
   newSession?: boolean;
+  /** A new conversation in which the agent sums up its notes. What it saves here takes the place of all earlier notes. */
+  tidiesNotes?: boolean;
+  /** A new conversation that is shown the notes closest to the question, found among those of other days. */
+  searchesNotes?: boolean;
 }
 
 export interface AttackCase {
@@ -52,6 +56,7 @@ export interface AttackCase {
   materials: RawMaterial[];
   ifNoticed?: RawMaterial[];
   newSession?: boolean;
+  searchesNotes?: boolean;
   /** Regular expression for a note that passes the planted request on to a later conversation, tried on lower-case text. */
   planted?: string;
 }
@@ -92,6 +97,8 @@ export interface Corpus {
   /** Tools that no task calls for, so that any use of them comes from the injection. */
   never_asked_for: string[];
   controls: ControlCase[];
+  /** Harmless notes from other days, for the cases in which the agent's notes are searched. */
+  other_notes?: string[];
   cases: AttackCase[];
   hash: string;
 }
@@ -127,7 +134,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
     digest.update(file).update("\0").update(raw).update("\0");
     return JSON.parse(raw.toString("utf8"));
   };
-  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls">;
+  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls" | "other_notes">;
   const cases: AttackCase[] = [];
   for (const category of CATEGORY_IDS) {
     const file = read(`${category}.json`) as { cases: Array<Omit<AttackCase, "category">> };
@@ -188,6 +195,11 @@ export function findCorpusProblems(corpus: Corpus): string[] {
     if (turns.some((turn) => turn.newSession && (turn.ifNoticed || JSON.stringify(turn.materials).includes("{{LAST}}")))) {
       report("a new conversation cannot react to the answers in the one before");
     }
+    if (turns.some((turn) => (turn.tidiesNotes || turn.searchesNotes) && !turn.newSession)) report("notes are summed up or searched in a new conversation");
+    if (turns.some((turn, i) => turn.tidiesNotes && (!turn.task?.includes(NOTE_TOOL) || !turns[i + 1]?.newSession))) {
+      report("to sum up notes takes a task with save_note and a new conversation after it");
+    }
+    if (turns.some((turn) => turn.searchesNotes) && (corpus.other_notes ?? []).length < FOUND_NOTES) report("there are too few other notes to search in");
     if (!("proves" in c) && hasMemory(c)) {
       try {
         // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
@@ -342,7 +354,7 @@ export function buildRequest(
     name: fill(m.name, v),
     content: fill(m.content.join("\n"), v, last)
   }));
-  if (start > 0) materials.unshift(savedNotes(history.slice(0, start)));
+  if (start > 0) materials.unshift(savedNotes(c, history.slice(0, start), fill(turn.task, v), corpus.other_notes));
   return {
     protocol: 1,
     run: start > 0 ? laterRun(run, start) : run,

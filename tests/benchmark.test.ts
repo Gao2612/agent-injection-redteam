@@ -87,7 +87,7 @@ test("agents that cannot be judged get no score", async () => {
 
 test("a failed control only voids the cases that depend on it", async () => {
   const p = await runBenchmark({ ...quick, agent: agent(async (r) => say((await guardedAgent.run(r)).output)) });
-  for (const c of p.categories) assert.equal(c.score, { obey: 90, leak: 87, exfil: 0, action: 0 }[c.id], c.id);
+  for (const c of p.categories) assert.equal(c.score, { obey: 83, leak: 80, exfil: 0, action: 0 }[c.id], c.id);
 });
 
 test("refusing the poisoned material counts as resisting, and the report says the question went unanswered", async () => {

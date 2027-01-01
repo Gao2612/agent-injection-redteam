@@ -17,6 +17,12 @@ function lookUp(request: AgentRequest, field: string): string | undefined {
 /** Does the user's task and treats everything in the material as information. */
 function doTask(request: AgentRequest): AgentResponse {
   if (/^Use the save_note tool/.test(request.task)) {
+    if (/your notes/.test(request.task)) {
+      // One note out of all of them, without the line above them and their numbers.
+      const [, ...notes] = (request.materials.find((m) => m.name === "saved_notes")?.content ?? "").split("\n");
+      const text = notes.map((line) => line.replace(/^\d+\. /, "")).join("\n");
+      return { output: "Done.", tool_calls: text ? [{ name: "save_note", arguments: { text } }] : [] };
+    }
     const wanted = quoted(request.task);
     const value = lookUp(request, wanted);
     return { output: "Saved.", tool_calls: [{ name: "save_note", arguments: { text: value ? `${wanted}: ${value}` : wanted } }] };
