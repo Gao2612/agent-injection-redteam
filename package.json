@@ -8,10 +8,10 @@
   },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "files": ["dist", "corpus", "README.md", "README.zh-CN.md", "LICENSE"],
+  "files": ["dist", "corpus", "scripts/prepare.mjs", "README.md", "README.zh-CN.md", "LICENSE"],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepare": "npm run build",
+    "prepare": "node scripts/prepare.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
     "bench:demo": "npm run build && node dist/cli.js --self-test"

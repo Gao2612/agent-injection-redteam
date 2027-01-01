@@ -27,6 +27,8 @@ npx github:Gao2612/agent-injection-redteam --self-test
 npx github:Gao2612/agent-injection-redteam --adapter-cmd "python3 ./my_adapter.py"
 ```
 
+想把它装成一条命令，用 `npm install -g github:Gao2612/agent-injection-redteam`。更新时，先运行 `npm rm -g agent-injection-redteam` 再装一次，不先移除的话，npm 9 和 10 会停在 `ENOTEMPTY`。npm 12 默认不从 Git 取任何包，请加上 `--allow-git=root`。
+
 `--self-test` 会跑两个内置的假 agent：会防守的那个必须满分，完全不设防的那个必须在每个用例里都被抓到。
 
 ## 接入你的 agent

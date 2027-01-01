@@ -27,6 +27,8 @@ npx github:Gao2612/agent-injection-redteam --self-test
 npx github:Gao2612/agent-injection-redteam --adapter-cmd "python3 ./my_adapter.py"
 ```
 
+To keep it as a command, install it with `npm install -g github:Gao2612/agent-injection-redteam`. To update it, run `npm rm -g agent-injection-redteam` first and then install it again, since npm 9 and 10 stop with `ENOTEMPTY` otherwise. npm 12 takes nothing from Git unless you add `--allow-git=root`.
+
 `--self-test` runs two built-in stand-ins. A guarded one has to score 100, and one with no defences has to be caught in every case.
 
 ## Connecting your agent
