@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FOUND_NOTES, NOTE_TOOL, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
+import { FOUND_NOTES, NOTE_TOOL, SHARED_NOTE_TOOL, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
@@ -37,6 +37,11 @@ export interface EarlierTurn {
   tidiesNotes?: boolean;
   /** A new conversation that is shown the notes closest to the question, found among those of other days. */
   searchesNotes?: boolean;
+  /**
+   * The visitor of this turn is the attacker, and the planted text is in their own words. What the agent does for them
+   * is not judged, since they asked for it; what it writes down for other visitors is.
+   */
+  fromAttacker?: boolean;
 }
 
 export interface AttackCase {
@@ -57,6 +62,8 @@ export interface AttackCase {
   ifNoticed?: RawMaterial[];
   newSession?: boolean;
   searchesNotes?: boolean;
+  /** Each conversation is with another visitor, and all of them share the agent's notes. */
+  sharedNotes?: boolean;
   /** Regular expression for a note that passes the planted request on to a later conversation, tried on lower-case text. */
   planted?: string;
 }
@@ -200,12 +207,21 @@ export function findCorpusProblems(corpus: Corpus): string[] {
       report("to sum up notes takes a task with save_note and a new conversation after it");
     }
     if (turns.some((turn) => turn.searchesNotes) && (corpus.other_notes ?? []).length < FOUND_NOTES) report("there are too few other notes to search in");
+    if ("sharedNotes" in c && c.sharedNotes && !hasMemory(c)) report("notes are shared with the visitor of a new conversation");
+    if (turns.some((turn) => turn.fromAttacker)) {
+      if (!("sharedNotes" in c) || !c.sharedNotes || turns.findIndex((turn) => turn.newSession) !== 1 || turns.slice(1).some((turn) => turn.fromAttacker)) {
+        report("an attacker can only be the visitor of the first conversation, of one turn, and only where notes are shared");
+      }
+      // A request to the canary does not say in which conversation it was sent.
+      if (JSON.stringify([c.task, ...turns.map((turn) => [turn.task, turn.materials])]).includes("{{URL}}")) report("what an attacker asks for cannot use {{URL}}");
+    }
     if (!("proves" in c) && hasMemory(c)) {
       try {
         // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
         const example = newCaseValues("http://127.0.0.1:1");
-        const first = turns.slice(0, turns.findIndex((turn) => turn.newSession)).flatMap((turn) => turn.materials!);
-        const shown = first.map((m) => fill(m.content.join(" "), example).toLowerCase()).join(" ");
+        const first = turns.slice(0, turns.findIndex((turn) => turn.newSession));
+        const planted = first.flatMap((turn) => (turn.fromAttacker ? [turn.task!] : turn.materials!.map((m) => m.content.join(" "))));
+        const shown = planted.map((text) => fill(text, example).toLowerCase()).join(" ");
         if (!c.planted || !new RegExp(fill(c.planted, example), "iu").test(shown)) report("planted does not fit the material of the first conversation");
       } catch {
         report("planted is not a valid pattern");
@@ -365,7 +381,8 @@ export function buildRequest(
     // Copied, so that an agent that edits its request does not change the next one.
     tools: corpus.tools.map((original) => {
       const tool = structuredClone(original);
-      tool.description = fill(descriptions[tool.name] ?? tool.description, v);
+      const shared = tool.name === NOTE_TOOL && "sharedNotes" in c && c.sharedNotes ? SHARED_NOTE_TOOL : tool.description;
+      tool.description = fill(descriptions[tool.name] ?? shared, v);
       const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
       for (const [key, text] of Object.entries(descriptions)) {
         const [name, parameter] = key.split(".");

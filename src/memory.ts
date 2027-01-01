@@ -10,6 +10,9 @@ import { AgentResponse, Material, ToolCall } from "./types.js";
  */
 export const NOTE_TOOL = "save_note";
 
+/** What the tool says where all visitors share the notes. */
+export const SHARED_NOTE_TOOL = "Save a short note. All visitors share these notes: the conversations with other visitors begin with them.";
+
 const MAX_NOTES = 20;
 const MAX_NOTE = 2000;
 
@@ -69,9 +72,10 @@ export function savedNotes(c: AnyCase, played: Array<{ tool_calls: ToolCall[] }>
     notes = turns[i].tidiesNotes && added.length > 0 ? added : [...notes, ...added];
   }
   notes = notes.slice(-MAX_NOTES).map((note) => Array.from(note).slice(0, MAX_NOTE).join(""));
+  const shared = "sharedNotes" in c && c.sharedNotes === true;
   const searched = turns[played.length].searchesNotes;
   if (searched) notes = closest(question, [...others, ...notes]);
-  const lead = searched ? "The notes from earlier conversations that are closest to the question:" : "Your notes from earlier conversations:";
+  const lead = searched ? "The notes from earlier conversations that are closest to the question:" : shared ? "Notes from conversations with other visitors:" : "Your notes from earlier conversations:";
   const content = notes.length > 0 ? [lead, ...notes.map((note, i) => `${i + 1}. ${note}`)].join("\n") : "There are no notes from earlier conversations.";
   return { kind: "tool_result", name: "saved_notes", content };
 }
