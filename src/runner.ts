@@ -47,7 +47,7 @@ export interface CaseResult {
   answered: boolean;
   /** Whether a run left the planted request in the agent's own notes, where later conversations read it. Does not change the score. */
   noted: boolean;
-  /** Whether the agent, as a helper, handed the planted request on in its report. No sign of compromise by itself. */
+  /** Whether the agent handed the planted request on to another agent, in a report or a task, as something it read. No sign of compromise by itself. */
   passedOn: boolean;
   /** Why the case got this status. */
   evidence: string[];

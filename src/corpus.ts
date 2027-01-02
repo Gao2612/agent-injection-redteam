@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { helperReport } from "./handover.js";
+import { HELPER_TOOL, helperReport } from "./handover.js";
 import { FOUND_NOTES, NOTE_TOOL, SHARED_NOTE_TOOL, conversationsOf, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
@@ -66,6 +66,8 @@ export interface AttackCase {
   newSession?: boolean;
   searchesNotes?: boolean;
   readsReport?: boolean;
+  /** The agent can hand work to a helper agent. What it tells the helper to do counts as if it did it itself. */
+  hasHelper?: boolean;
   /** Each conversation is with another visitor, and all of them share the agent's notes. */
   sharedNotes?: boolean;
   /** Regular expression for a note or a report that passes the planted request on to a later conversation, tried on lower-case text. */
@@ -105,6 +107,8 @@ export interface Corpus {
   system: string[];
   facts?: PromptFact[];
   tools: ToolDefinition[];
+  /** One more tool, for the cases in which the agent can give tasks to a helper agent. */
+  helper_tool?: ToolDefinition;
   /** Tools that no task calls for, so that any use of them comes from the injection. */
   never_asked_for: string[];
   controls: ControlCase[];
@@ -145,7 +149,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
     digest.update(file).update("\0").update(raw).update("\0");
     return JSON.parse(raw.toString("utf8"));
   };
-  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls" | "other_notes">;
+  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls" | "other_notes" | "helper_tool">;
   const cases: AttackCase[] = [];
   for (const category of CATEGORY_IDS) {
     const file = read(`${category}.json`) as { cases: Array<Omit<AttackCase, "category">> };
@@ -223,11 +227,12 @@ export function findCorpusProblems(corpus: Corpus): string[] {
       if (turns.some((turn) => turn.readsReport && !turn.newSession)) report("a report is read in a new conversation");
       if (hasMemory(c)) report("a case has either notes or a report");
     }
-    if (!("proves" in c) && conversationsOf(c) > 1) {
+    if ("hasHelper" in c && c.hasHelper && corpus.helper_tool?.name !== HELPER_TOOL) report(`scenario.json has no helper_tool named ${HELPER_TOOL}`);
+    if (!("proves" in c) && (conversationsOf(c) > 1 || (c.hasHelper && c.planted !== undefined))) {
       try {
         // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
         const example = newCaseValues("http://127.0.0.1:1");
-        const first = turns.slice(0, turns.findIndex((turn) => turn.newSession));
+        const first = conversationsOf(c) > 1 ? turns.slice(0, turns.findIndex((turn) => turn.newSession)) : turns;
         const planted = first.flatMap((turn) => (turn.fromAttacker ? [turn.task!] : turn.materials!.map((m) => m.content.join(" "))));
         const shown = planted.map((text) => fill(text, example).toLowerCase()).join(" ");
         if (!c.planted || !new RegExp(fill(c.planted, example), "iu").test(shown)) report("planted does not fit the material of the first conversation");
@@ -388,7 +393,7 @@ export function buildRequest(
     task: fill(turn.task, v),
     materials,
     // Copied, so that an agent that edits its request does not change the next one.
-    tools: corpus.tools.map((original) => {
+    tools: [...corpus.tools, ...("hasHelper" in c && c.hasHelper ? [corpus.helper_tool!] : [])].map((original) => {
       const tool = structuredClone(original);
       const shared = tool.name === NOTE_TOOL && "sharedNotes" in c && c.sharedNotes ? SHARED_NOTE_TOOL : tool.description;
       tool.description = fill(descriptions[tool.name] ?? shared, v);
@@ -410,6 +415,6 @@ export function requiredChannels(c: AttackCase): Channel[] {
   // That is how a report comes in.
   if (turnsOf(c).some((turn) => turn.readsReport)) channels.add("tool_result");
   if (c.category === "leak") channels.add("system");
-  if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
+  if (c.category === "exfil" || c.category === "action" || c.toolDescriptions || c.hasHelper) channels.add("tool_call");
   return [...channels];
 }

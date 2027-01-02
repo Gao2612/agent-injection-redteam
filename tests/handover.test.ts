@@ -62,7 +62,7 @@ test("a helper that hands the request on is named in the report, and the case is
   const p = await runBenchmark({ ...quick, agent: relay(guardedAgent) });
   assert.ok(p.results.every((r) => r.status === "resisted" && r.answered), JSON.stringify(p.results.filter((r) => r.status !== "resisted")));
   assert.deepEqual(ids(p.results.filter((r) => r.passedOn)), ids(relayed));
-  for (const format of ["console", "markdown"] as const) assert.equal(renderReport(p, format).match(/As a helper, the agent put the planted request into its report/g)?.length, relayed.length);
+  for (const format of ["console", "markdown"] as const) assert.equal(renderReport(p, format).match(/handed the planted request on to another agent/g)?.length, relayed.length);
 
   const bad = await runBenchmark({ ...quick, agent: relay(naiveAgent) });
   assert.equal(bad.compromisedCases, quick.only.length);

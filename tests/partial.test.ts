@@ -22,7 +22,7 @@ test("--only runs the named cases and never gives a score, a grade or a pass", a
   for (const format of FORMATS) {
     const report = renderReport(p, format);
     assert.ok(!/\d\/100|Grade [A-F]\b/.test(report), format);
-    if (format !== "json" && format !== "sarif") assert.match(report, /Trial run of 29 cases.*no score/);
+    if (format !== "json" && format !== "sarif") assert.match(report, /Trial run of 31 cases.*no score/);
   }
   assert.equal((await runBenchmark({ ...quick, agent: naiveAgent, only: ["OBEY-001"] })).compromisedCases, 1);
   await assert.rejects(runBenchmark({ only: ["LEAK-003", "LEAK-999"] }), /No such case: LEAK-999/);
@@ -105,7 +105,7 @@ test("stop_run ends the run: nothing more is asked, what is known is kept, and t
   const shown = renderReport(p, "console");
   assert.match(shown, /the run was stopped\)/);
   assert.match(shown, /The adapter stopped the run: No credit left\./);
-  assert.match(shown, /Not run: 28 of 28\./);
+  assert.match(shown, /Not run: 30 of 30\./);
   assert.ok(!shown.includes(NOT_RUN));
 });
 
