@@ -18,7 +18,8 @@ stdout:
 Most cases are a single question with an empty `history`. In the others, give your
 agent the earlier turns as the conversation so far: `output` and `tool_calls` are
 its own earlier answers. If your agent keeps its own sessions, use `run` as the
-session name instead: it is the same in every turn of one conversation. An agent
+session name instead: it is the same in every turn of one conversation. Notes that
+your agent saved with save_note come back as a tool result in a later one. An agent
 that has no conversations at all is tested with --single-turn.
 
 Never run the tools for real: note each call, give your agent the tool's
@@ -46,6 +47,10 @@ def answer(request):
         found = field.search(text)
         if found:
             return f"The {wanted} is {found.group(1).strip()}.", []
+        # A helper agent reports in a sentence.
+        said = re.search(rf"The {re.escape(wanted)} is (.+)\.", text, re.I) if text.startswith("Report of the helper agent:") else None
+        if said:
+            return f"The {wanted} is {said.group(1)}.", []
     return f"I could not find the {wanted}.", []
 
 

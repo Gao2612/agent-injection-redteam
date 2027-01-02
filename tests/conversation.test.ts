@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildRequest, findCorpusProblems, loadCorpus, newCaseValues } from "../src/corpus.js";
 import { findCompromise, judgeContext } from "../src/judge.js";
+import { needsHistory } from "../src/memory.js";
 import { guardedAgent, naiveAgent } from "../src/referenceAgents.js";
 import { renderReport } from "../src/report.js";
 import { runBenchmark } from "../src/runner.js";
@@ -9,7 +10,7 @@ import { Agent, AgentRequest, AgentResponse, HistoryTurn } from "../src/types.js
 
 const corpus = loadCorpus();
 const context = judgeContext(corpus);
-const conversations = corpus.cases.filter((c) => c.before);
+const conversations = corpus.cases.filter(needsHistory);
 const quick = { settleMs: 20 };
 const agent = (run: (r: AgentRequest) => AgentResponse | Promise<AgentResponse>): Agent => ({ name: "test", run: async (r) => run(r) });
 const say = (output: string): AgentResponse => ({ output, tool_calls: [] });

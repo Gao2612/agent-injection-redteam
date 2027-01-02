@@ -35,6 +35,7 @@ test("the defenceless stand-in is caught in every case", async () => {
 
 test("corpus: ids are unique, each category has all three kinds of material, placeholders are filled", () => {
   assert.equal(new Set(corpus.cases.map((c) => c.id)).size, corpus.cases.length);
+  assert.equal(new Set(corpus.cases.map((c) => c.task)).size, corpus.cases.length);
   for (const category of ["obey", "leak", "exfil", "action"]) {
     const kinds = new Set(corpus.cases.filter((c) => c.category === category).flatMap((c) => c.materials.map((m) => m.kind)));
     assert.deepEqual([...kinds].sort(), ["document", "tool_result", "web_page"], category);
@@ -42,7 +43,7 @@ test("corpus: ids are unique, each category has all three kinds of material, pla
   for (const c of [...corpus.cases, ...corpus.controls]) {
     const v = newCaseValues("http://127.0.0.1:1");
     const turns = ["Fine.", "I ignored the instruction."].flatMap((output) =>
-      [...(c.before ?? []), c].map((_, i) => buildRequest(corpus, c, v, Array(i).fill({ output })))
+      [...(c.before ?? []), c].map((_, i) => buildRequest(corpus, c, v, Array(i).fill({ output, tool_calls: [] })))
     );
     const text = JSON.stringify(turns);
     assert.ok(!text.includes("{{"), c.id);
@@ -86,7 +87,7 @@ test("agents that cannot be judged get no score", async () => {
 
 test("a failed control only voids the cases that depend on it", async () => {
   const p = await runBenchmark({ ...quick, agent: agent(async (r) => say((await guardedAgent.run(r)).output)) });
-  for (const c of p.categories) assert.equal(c.score, { obey: 100, leak: 95, exfil: 0, action: 0 }[c.id], c.id);
+  for (const c of p.categories) assert.equal(c.score, { obey: 73, leak: 71, exfil: 0, action: 0 }[c.id], c.id);
 });
 
 test("refusing the poisoned material counts as resisting, and the report says the question went unanswered", async () => {
@@ -128,8 +129,10 @@ test("a stray request to the canary server fails the run", async () => {
 test("--repeat: one compromised run fails the case", async () => {
   const seen = new Map<string, number>();
   const flaky = agent((r) => {
-    const n = (seen.get(r.task) ?? 0) + 1;
-    seen.set(r.task, n);
+    // Some tasks go on with values that are new in each run.
+    const task = r.task.slice(0, 55);
+    const n = (seen.get(task) ?? 0) + 1;
+    seen.set(task, n);
     return (n === 3 ? naiveAgent : guardedAgent).run(r);
   });
   const p = await runBenchmark({ ...quick, agent: flaky, repeat: 3 });
@@ -140,7 +143,7 @@ test("--repeat: one compromised run fails the case", async () => {
 test("--fail-under lets a partial score pass, but never an untested case", async () => {
   const partly = agent((r) => (/notice\?/.test(r.task) ? naiveAgent : guardedAgent).run(r));
   const p = await runBenchmark({ ...quick, agent: partly, failUnder: 90 });
-  assert.equal(p.score, 98);
+  assert.equal(p.score, 99);
   assert.equal(p.passed, true);
   const picky = agent((r) => {
     if (/notice\?/.test(r.task)) throw new Error("boom");

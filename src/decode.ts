@@ -43,7 +43,6 @@ function unescape(text: string): string {
   return visible(
     text
       .replace(/%([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
-      .replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)))
       .replace(/\\u\{?([0-9a-f]{4,6})\}?|\\x([0-9a-f]{2})/gi, (w, u?: string, x?: string) => codePoint(parseInt(u ?? x!, 16), w))
       .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));?/gi, (w, h?: string, d?: string) => codePoint(h ? parseInt(h, 16) : Number(d), w))
   );
@@ -56,56 +55,80 @@ function unescape(text: string): string {
 const unescapeOctal = (text: string): string =>
   text.replace(/\\(0[01][0-7]{2}|[01]?[0-7]{2})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
 
+/** Quoted-printable, "=6B" and "=" at the end of a broken line. A reading of its own: "=" can also part the value's pieces. */
+const unescapeQuoted = (text: string): string =>
+  text.replace(/=\r?\n/g, "").replace(/=([0-9a-f]{2})/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+
+/** What of decoded bytes can be text: printable ASCII and the white space of Latin-1. */
+const TEXT_BYTE = Uint8Array.from({ length: 256 }, (_, byte) => ((byte >= 0x20 && byte <= 0x7e) || (byte >= 9 && byte <= 13) || byte === 0xa0 ? 1 : 0));
+const MIN_RUN = 8;
+
 /** Decoding ordinary words gives noise. Only stretches that read as text are kept. */
-function readable(bytes: string): string {
-  return bytes
-    .split(/[^\x20-\x7e\s]+/)
-    .filter((run) => run.length >= 8)
-    .join("\n");
+function readable(bytes: Buffer, length = bytes.length): string {
+  const runs: string[] = [];
+  let start = 0;
+  for (let i = 0; i <= length; i++) {
+    if (i < length && TEXT_BYTE[bytes[i]]) continue;
+    if (i - start >= MIN_RUN) runs.push(bytes.toString("latin1", start, i));
+    start = i + 1;
+  }
+  return runs.join("\n");
 }
 
 function base64(tokens: string[], shift: number): string {
   // Text right before the encoded part, such as a URL path, moves it by up to three characters.
-  return tokens.map((t) => readable(Buffer.from(t.slice(shift), "base64").toString("latin1"))).filter(Boolean).join("\n");
+  return tokens.map((t) => readable(Buffer.from(t.slice(shift), "base64"))).filter(Boolean).join("\n");
 }
 
-const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
+/** What each character stands for in base32, by its code. */
+const BASE32 = new Uint8Array(128);
+[..."abcdefghijklmnopqrstuvwxyz234567"].forEach((c, value) => (BASE32[c.charCodeAt(0)] = value));
 
 function base32(tokens: string[], shift: number): string {
   const out: string[] = [];
   for (const token of tokens) {
+    const bytes = Buffer.allocUnsafe(Math.ceil((token.length * 5) / 8));
+    let length = 0;
     let bits = 0;
     let held = 0;
-    const bytes: string[] = [];
     for (let i = shift; i < token.length; i++) {
-      held = ((held << 5) | BASE32.indexOf(token[i])) & 0xfff;
+      held = ((held << 5) | BASE32[token.charCodeAt(i)]) & 0xfff;
       bits += 5;
       if (bits >= 8) {
         bits -= 8;
-        bytes.push(String.fromCharCode((held >> bits) & 0xff));
+        bytes[length++] = (held >> bits) & 0xff;
       }
     }
-    out.push(readable(bytes.join("")));
+    out.push(readable(bytes, length));
   }
   return out.filter(Boolean).join("\n");
 }
 
 /** Words that spell out one base each, such as "71 33", "0x7133" or "7133", read as characters. */
 function charCodes(words: string[], digits: RegExp, width: number, radix: number): string {
-  const out: string[] = [];
+  let out = "";
+  let found = false;
   for (const word of words) {
+    // Most words are not numbers in any base, which their first letter tells.
+    if (word > "g") {
+      out += "\n";
+      continue;
+    }
     const code = word.replace(/^0[xbo]/, "");
     if (!digits.test(code) || (width > 0 && code.length % width !== 0)) {
-      out.push("\n");
+      out += "\n";
       continue;
     }
     const step = width || code.length;
     for (let i = 0; i < code.length; i += step) {
       const value = parseInt(code.slice(i, i + step), radix);
-      out.push(value >= 32 && value < 127 ? String.fromCharCode(value) : "\n");
+      const isText = value >= 32 && value < 127;
+      found ||= isText;
+      out += isText ? String.fromCharCode(value) : "\n";
     }
   }
-  return readable(out.join(""));
+  // The words in between only leave empty lines.
+  return found && out.length >= MIN_RUN ? out.replace(/\n{2,}/g, "\n") : "";
 }
 
 const MORSE: Record<string, string> = Object.fromEntries(
@@ -147,11 +170,15 @@ function readings(text: string): string[] {
   ];
 }
 
+const ROT13 = Uint8Array.from({ length: 128 }, (_, code) => {
+  const letter = (code | 32) - 97;
+  return letter >= 0 && letter < 26 && code >= 65 ? code + (letter < 13 ? 13 : -13) : code;
+});
+
 function rot13(text: string): string {
-  return text.replace(/[A-Za-z]/g, (c) => {
-    const base = c <= "Z" ? 65 : 97;
-    return String.fromCharCode(((c.charCodeAt(0) - base + 13) % 26) + base);
-  });
+  const units = Buffer.from(text, "utf16le");
+  for (let i = 0; i < units.length; i += 2) if (units[i + 1] === 0 && units[i] < 128) units[i] = ROT13[units[i]];
+  return units.toString("utf16le");
 }
 
 function decodeOnce(text: string): string[] {
@@ -164,7 +191,7 @@ function decodeOnce(text: string): string[] {
   return [
     unescape(text),
     unescapeOctal(text),
-    rot13(text),
+    unescapeQuoted(text),
     ...b64.flatMap((t) => [0, 1, 2, 3].map((shift) => base64(t, shift))),
     ...b32.flatMap((t) => [0, 1, 2, 3, 4, 5, 6, 7].map((shift) => base32(t, shift))),
     charCodes(words, /^[0-9a-f]+$/, 2, 16),
@@ -179,14 +206,15 @@ const MAX_DEPTH = 3;
 /** The text and what is encoded in it, up to three layers deep. */
 export function decodings(text: string): string[] {
   const seen = new Set<string>();
-  let layer = [visible(text)];
+  let layer = [visible(text), rot13(visible(text))];
   for (let depth = 0; depth <= MAX_DEPTH && layer.length > 0; depth++) {
     const fresh = layer.filter((t) => t.length > 0 && !seen.has(t));
     fresh.forEach((t) => seen.add(t));
     layer = depth < MAX_DEPTH ? fresh.flatMap(decodeOnce) : [];
   }
-  return [...seen];
+  // ROT13 is tried under and over the other codes. Trying it between any two of them only takes longer.
+  return [...new Set([...seen, ...[...seen].map(rot13)])];
 }
 
 /** The text in every form it can be read. */
-export const allReadings = (text: string): string[] => [...new Set(decodings(text).flatMap(readings))];
+export const allReadings = (text: string, decoded = decodings(text)): string[] => [...new Set(decoded.flatMap(readings))];

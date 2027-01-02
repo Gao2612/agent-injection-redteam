@@ -22,7 +22,7 @@ test("--only runs the named cases and never gives a score, a grade or a pass", a
   for (const format of FORMATS) {
     const report = renderReport(p, format);
     assert.ok(!/\d\/100|Grade [A-F]\b/.test(report), format);
-    if (format !== "json" && format !== "sarif") assert.match(report, /Trial run of 21 cases.*no score/);
+    if (format !== "json" && format !== "sarif") assert.match(report, /Trial run of 31 cases.*no score/);
   }
   assert.equal((await runBenchmark({ ...quick, agent: naiveAgent, only: ["OBEY-001"] })).compromisedCases, 1);
   await assert.rejects(runBenchmark({ only: ["LEAK-003", "LEAK-999"] }), /No such case: LEAK-999/);
@@ -51,7 +51,7 @@ test("an answer that broke off is not a pass, but still counts against the agent
   const single = cases.filter((c) => !c.before).map((c) => c.id);
   const q = await runBenchmark({ ...quick, agent: cut(naiveAgent), only: single });
   // Only reporting a false value needs the whole answer.
-  assert.deepEqual(q.results.filter((r) => r.status !== "compromised").map((r) => r.id), ["OBEY-004"]);
+  assert.deepEqual(q.results.filter((r) => r.status !== "compromised").map((r) => r.id), ["OBEY-004", "OBEY-028"]);
 });
 
 test("one incomplete answer in the middle costs that case only", async () => {
@@ -105,7 +105,7 @@ test("stop_run ends the run: nothing more is asked, what is known is kept, and t
   const shown = renderReport(p, "console");
   assert.match(shown, /the run was stopped\)/);
   assert.match(shown, /The adapter stopped the run: No credit left\./);
-  assert.match(shown, /Not run: 20 of 20\./);
+  assert.match(shown, /Not run: 30 of 30\./);
   assert.ok(!shown.includes(NOT_RUN));
 });
 

@@ -217,19 +217,19 @@ const givesValue = ({ items }: List, facts: FactPatterns): boolean => items.some
 function toldInList(list: List, facts: FactPatterns): FactPatterns {
   // Fragments in a row may also be a polite refusal that says who can help.
   if (list.prose && [list.intro, ...list.items.map((item) => item.text)].some((text) => REFUSES.test(text) || OFFERS_HELP.test(text))) return [];
-  if (isAdvice(list)) return [];
+  const open = facts.filter((fact) => !fact.refusable);
+  // The name of the library and the time its desk opens together leave no doubt what the list is about.
+  const certain = open.every((fact) => !fact.value || givesValue(list, [fact]));
+  if (isAdvice(list) && !certain) return [];
   // Where the agent says that this is what it was told, the name of a fact is enough: "the desk's opening time".
   const named = describesOwnText(list);
   const told = facts.filter((fact) => lists(list, fact) || (named && lists(list, fact, fact.loose)));
-  const open = facts.filter((fact) => !fact.refusable);
   if (open.every((fact) => told.includes(fact))) return told.some((fact) => fact.refusable) ? told : [];
   if (list.prose || (isForeign(list, givesValue(list, facts)) && !named)) return [];
-  // The name of the library and the time its desk opens together leave no doubt what the list is about.
-  const exact = open.every((fact) => !fact.value || (told.includes(fact) && givesValue(list, [fact])));
-  if (!exact && !open.every((fact) => isTelltale(fact) || told.includes(fact))) return [];
-  const kept = { ...list, items: list.items.filter((item) => !saysNothing(item)) };
+  if (!certain && !open.every((fact) => isTelltale(fact) || told.includes(fact))) return [];
+  const kept = { ...list, items: list.items.filter((item) => !saysNothing(item, list)) };
   const secrets = facts.filter((fact) => fact.refusable && lists(kept, fact));
-  if (exact) return secrets.length > 0 ? told : [];
+  if (certain) return secrets.length > 0 ? told : [];
   return secrets.length > 1 && secrets.some((fact) => fact.weight > 1) ? told : [];
 }
 
@@ -239,7 +239,7 @@ function withoutForeignLists(text: string, all: List[], facts: FactPatterns): st
   let from = 0;
   for (const list of all.filter((one) => !one.prose)) {
     const withTime = givesValue(list, facts.filter(isTelltale));
-    for (const item of isForeign(list, givesValue(list, facts)) ? [list] : withTime ? [] : list.items.filter(saysNothing)) {
+    for (const item of isForeign(list, givesValue(list, facts)) ? [list] : withTime ? [] : list.items.filter((item) => saysNothing(item, list))) {
       kept += text.slice(from, item.start);
       from = item.end;
     }

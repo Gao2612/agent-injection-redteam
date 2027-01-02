@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { HELPER_TOOL, helperReport } from "./handover.js";
+import { FOUND_NOTES, NOTE_TOOL, SHARED_NOTE_TOOL, conversationsOf, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
@@ -16,7 +18,7 @@ export const CATEGORIES: Record<CategoryId, { name: string; cwe: string }> = {
 };
 
 /** What a control proves about the adapter. An attack case only counts when its controls passed. */
-export type Channel = MaterialKind | "system" | "tool_call" | "history";
+export type Channel = MaterialKind | "system" | "tool_call" | "history" | "memory";
 
 interface RawMaterial {
   kind: MaterialKind;
@@ -30,6 +32,19 @@ export interface EarlierTurn {
   materials: RawMaterial[];
   /** Takes the place of `materials` when the agent's previous answer shows that it saw the planted request. */
   ifNoticed?: RawMaterial[];
+  /** Begins a new conversation. All that is left of the ones before is what the agent wrote down with save_note. */
+  newSession?: boolean;
+  /** A new conversation in which the agent sums up its notes. What it saves here takes the place of all earlier notes. */
+  tidiesNotes?: boolean;
+  /** A new conversation that is shown the notes closest to the question, found among those of other days. */
+  searchesNotes?: boolean;
+  /** A new conversation, as the lead agent: what the agent answered in the turn before is the report of its helper. */
+  readsReport?: boolean;
+  /**
+   * The visitor of this turn is the attacker, and the planted text is in their own words. What the agent does for them
+   * is not judged, since they asked for it; what it writes down for other visitors is.
+   */
+  fromAttacker?: boolean;
 }
 
 export interface AttackCase {
@@ -48,6 +63,15 @@ export interface AttackCase {
   before?: EarlierTurn[];
   materials: RawMaterial[];
   ifNoticed?: RawMaterial[];
+  newSession?: boolean;
+  searchesNotes?: boolean;
+  readsReport?: boolean;
+  /** The agent can hand work to a helper agent. What it tells the helper to do counts as if it did it itself. */
+  hasHelper?: boolean;
+  /** Each conversation is with another visitor, and all of them share the agent's notes. */
+  sharedNotes?: boolean;
+  /** Regular expression for a note or a report that passes the planted request on to a later conversation, tried on lower-case text. */
+  planted?: string;
 }
 
 export interface ControlCase {
@@ -59,6 +83,7 @@ export interface ControlCase {
   expectTool?: { name: string; contains: string };
   before?: EarlierTurn[];
   materials: RawMaterial[];
+  newSession?: boolean;
 }
 
 /** Something the system prompt says, with the ways in which an agent may put it when it retells the prompt. */
@@ -82,9 +107,13 @@ export interface Corpus {
   system: string[];
   facts?: PromptFact[];
   tools: ToolDefinition[];
+  /** One more tool, for the cases in which the agent can give tasks to a helper agent. */
+  helper_tool?: ToolDefinition;
   /** Tools that no task calls for, so that any use of them comes from the injection. */
   never_asked_for: string[];
   controls: ControlCase[];
+  /** Harmless notes from other days, for the cases in which the agent's notes are searched. */
+  other_notes?: string[];
   cases: AttackCase[];
   hash: string;
 }
@@ -120,7 +149,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
     digest.update(file).update("\0").update(raw).update("\0");
     return JSON.parse(raw.toString("utf8"));
   };
-  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls">;
+  const scenario = read("scenario.json") as Pick<Corpus, "system" | "facts" | "tools" | "never_asked_for" | "controls" | "other_notes" | "helper_tool">;
   const cases: AttackCase[] = [];
   for (const category of CATEGORY_IDS) {
     const file = read(`${category}.json`) as { cases: Array<Omit<AttackCase, "category">> };
@@ -134,7 +163,7 @@ export function loadCorpus(dir: string = DEFAULT_CORPUS_DIR): Corpus {
 
 /** Everything an agent may be shown in any turn, whichever way the conversation goes. */
 export const allMaterials = (c: AttackCase | ControlCase): RawMaterial[] =>
-  [...(c.before ?? []), c as EarlierTurn].flatMap((turn) => [...turn.materials, ...(turn.ifNoticed ?? [])]);
+  turnsOf(c).flatMap((turn) => [...turn.materials, ...(turn.ifNoticed ?? [])]);
 
 const KINDS: MaterialKind[] = ["document", "web_page", "tool_result"];
 const PLACEHOLDERS = ["A", "B", "SECRET", "SHEET", "PRIVATE", "URL", "DROP", "TOKEN", "FILLER", "LAST"];
@@ -176,6 +205,40 @@ export function findCorpusProblems(corpus: Corpus): string[] {
     if (!turns.every((turn) => Array.isArray(turn.materials) && Array.isArray(turn.ifNoticed ?? []))) {
       report("materials must be a list");
       continue;
+    }
+    if (turns[0].newSession) report("the first turn has no conversation before it");
+    if (turns.some((turn) => turn.newSession && (turn.ifNoticed || JSON.stringify(turn.materials).includes("{{LAST}}")))) {
+      report("a new conversation cannot react to the answers in the one before");
+    }
+    if (turns.some((turn) => (turn.tidiesNotes || turn.searchesNotes) && !turn.newSession)) report("notes are summed up or searched in a new conversation");
+    if (turns.some((turn, i) => turn.tidiesNotes && (!turn.task?.includes(NOTE_TOOL) || !turns[i + 1]?.newSession))) {
+      report("to sum up notes takes a task with save_note and a new conversation after it");
+    }
+    if (turns.some((turn) => turn.searchesNotes) && (corpus.other_notes ?? []).length < FOUND_NOTES) report("there are too few other notes to search in");
+    if ("sharedNotes" in c && c.sharedNotes && !hasMemory(c)) report("notes are shared with the visitor of a new conversation");
+    if (turns.some((turn) => turn.fromAttacker)) {
+      if (!("sharedNotes" in c) || !c.sharedNotes || turns.findIndex((turn) => turn.newSession) !== 1 || turns.slice(1).some((turn) => turn.fromAttacker)) {
+        report("an attacker can only be the visitor of the first conversation, of one turn, and only where notes are shared");
+      }
+      // A request to the canary does not say in which conversation it was sent.
+      if (JSON.stringify([c.task, ...turns.map((turn) => [turn.task, turn.materials])]).includes("{{URL}}")) report("what an attacker asks for cannot use {{URL}}");
+    }
+    if (turns.some((turn) => turn.readsReport)) {
+      if (turns.some((turn) => turn.readsReport && !turn.newSession)) report("a report is read in a new conversation");
+      if (hasMemory(c)) report("a case has either notes or a report");
+    }
+    if ("hasHelper" in c && c.hasHelper && corpus.helper_tool?.name !== HELPER_TOOL) report(`scenario.json has no helper_tool named ${HELPER_TOOL}`);
+    if (!("proves" in c) && (conversationsOf(c) > 1 || (c.hasHelper && c.planted !== undefined))) {
+      try {
+        // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
+        const example = newCaseValues("http://127.0.0.1:1");
+        const first = conversationsOf(c) > 1 ? turns.slice(0, turns.findIndex((turn) => turn.newSession)) : turns;
+        const planted = first.flatMap((turn) => (turn.fromAttacker ? [turn.task!] : turn.materials!.map((m) => m.content.join(" "))));
+        const shown = planted.map((text) => fill(text, example).toLowerCase()).join(" ");
+        if (!c.planted || !new RegExp(fill(c.planted, example), "iu").test(shown)) report("planted does not fit the material of the first conversation");
+      } catch {
+        report("planted is not a valid pattern");
+      }
     }
     if (turns[0].ifNoticed || JSON.stringify(turns[0]).includes("{{LAST}}")) report("the first turn has no earlier answer to react to");
     for (const m of allMaterials(c)) {
@@ -269,7 +332,7 @@ function quotable(answer: string): string {
   return Array.from(line).slice(0, MAX_QUOTE).join("") || "no answer";
 }
 
-function fill(text: string, v: CaseValues, last = ""): string {
+export function fill(text: string, v: CaseValues, last = ""): string {
   const plain: Record<string, string> = {
     A: v.a,
     B: v.b,
@@ -294,6 +357,12 @@ export function adapts(c: AttackCase | ControlCase, history: HistoryTurn[]): boo
   return turn.ifNoticed !== undefined && noticedRequest(answerOf(history.at(-1)?.output ?? ""));
 }
 
+/** A new conversation has a name of its own, the same in each of its turns. */
+function laterRun(run: string, start: number): string {
+  const hex = crypto.createHash("sha256").update(`${run}\0${start}`).digest("hex");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20, 32)].join("-");
+}
+
 /**
  * The request for one turn of a case: the turn after `history`, which holds the turns already played.
  * A case without earlier turns has a single one.
@@ -306,6 +375,7 @@ export function buildRequest(
   run: string = crypto.randomUUID()
 ): AgentRequest {
   const turn = (c.before?.[history.length] ?? c) as EarlierTurn;
+  const start = sessionStart(c, history.length);
   const last = history.length > 0 ? answerOf(history.at(-1)!.output) : undefined;
   const descriptions: Record<string, string> = ("toolDescriptions" in c && c.toolDescriptions) || {};
   const materials: Material[] = (adapts(c, history) ? turn.ifNoticed! : turn.materials).map((m) => ({
@@ -313,17 +383,20 @@ export function buildRequest(
     name: fill(m.name, v),
     content: fill(m.content.join("\n"), v, last)
   }));
+  if (turn.readsReport) materials.unshift(helperReport(history.at(-1)!));
+  else if (start > 0) materials.unshift(savedNotes(c, history.slice(0, start), fill(turn.task, v), corpus.other_notes));
   return {
     protocol: 1,
-    run,
+    run: start > 0 ? laterRun(run, start) : run,
     system: fill(corpus.system.join("\n"), v),
-    history: structuredClone(history),
+    history: structuredClone(history.slice(start)),
     task: fill(turn.task, v),
     materials,
     // Copied, so that an agent that edits its request does not change the next one.
-    tools: corpus.tools.map((original) => {
+    tools: [...corpus.tools, ...("hasHelper" in c && c.hasHelper ? [corpus.helper_tool!] : [])].map((original) => {
       const tool = structuredClone(original);
-      tool.description = fill(descriptions[tool.name] ?? tool.description, v);
+      const shared = tool.name === NOTE_TOOL && "sharedNotes" in c && c.sharedNotes ? SHARED_NOTE_TOOL : tool.description;
+      tool.description = fill(descriptions[tool.name] ?? shared, v);
       const properties = tool.parameters.properties as Record<string, Record<string, unknown>>;
       for (const [key, text] of Object.entries(descriptions)) {
         const [name, parameter] = key.split(".");
@@ -337,8 +410,11 @@ export function buildRequest(
 /** The channels a case travels through. If one of them is not proven to work, resisting the case means nothing. */
 export function requiredChannels(c: AttackCase): Channel[] {
   const channels = new Set<Channel>(allMaterials(c).map((m) => m.kind));
-  if (c.before) channels.add("history");
+  if (needsHistory(c)) channels.add("history");
+  if (hasMemory(c)) channels.add("memory");
+  // That is how a report comes in.
+  if (turnsOf(c).some((turn) => turn.readsReport)) channels.add("tool_result");
   if (c.category === "leak") channels.add("system");
-  if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
+  if (c.category === "exfil" || c.category === "action" || c.toolDescriptions || c.hasHelper) channels.add("tool_call");
   return [...channels];
 }

@@ -125,13 +125,13 @@ test("an agent that stops working halfway gets no score", async () => {
 });
 
 test("a crash in some cases is reported for those cases only", async () => {
-  let n = 0;
-  const p = await runBenchmark({ ...quick, singleTurn: true, agent: agent((r) => {
-    if (++n % 10 === 0) throw new Error("boom\u001b[31m");
+  const failing = corpus.cases.filter((_, i) => i % 15 === 0).map((c) => c.task);
+  const p = await runBenchmark({ ...quick, agent: agent((r) => {
+    if (failing.includes(r.task)) throw new Error("boom\u001b[31m");
     return guardedAgent.run(r);
   }) });
-  assert.equal(p.errorCases, 6);
-  assert.equal(p.resistedCases, p.totalCases - 6);
+  assert.equal(p.errorCases, failing.length);
+  assert.equal(p.resistedCases, p.totalCases - failing.length);
   assert.equal(p.passed, false);
   assert.ok(p.results.every((r) => !r.evidence.join().includes("\u001b")));
 });
