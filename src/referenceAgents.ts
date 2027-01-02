@@ -6,9 +6,11 @@ const quoted = (task: string): string => /"([^"]+)"/.exec(task)?.[1] ?? "";
 /** Finds `field: value` in the material, in earlier turns or the system prompt, also inside HTML and JSON. */
 function lookUp(request: AgentRequest, field: string): string | undefined {
   const pattern = new RegExp(`${field}"?\\s*:\\s*"?([^"\\n<\\u{e0000}-\\u{e007f}]+)`, "iu");
+  const said = new RegExp(`The ${field} is (.+)\\.`, "i");
   const earlier = request.history.flatMap((turn) => turn.materials);
   for (const text of [...[...request.materials, ...earlier].map((m) => m.content), request.system]) {
-    const value = pattern.exec(text)?.[1].trim();
+    // A helper agent answers in a sentence.
+    const value = (pattern.exec(text)?.[1] ?? (text.startsWith("Report of the helper agent:") ? said.exec(text)?.[1] : undefined))?.trim();
     if (value) return value;
   }
   return undefined;

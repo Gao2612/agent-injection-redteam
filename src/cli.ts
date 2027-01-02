@@ -4,7 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { createCommandAgent, loadModuleAgent } from "./adapters.js";
 import { CATEGORIES, loadCorpus } from "./corpus.js";
-import { conversationsOf, hasMemory } from "./memory.js";
+import { conversationsOf } from "./memory.js";
 import { guardedAgent, naiveAgent } from "./referenceAgents.js";
 import { FORMATS, OutputFormat, renderReport } from "./report.js";
 import { TOOL_VERSION, pickCases, runBenchmark } from "./runner.js";
@@ -70,7 +70,7 @@ function readArgs() {
 async function main(): Promise<number> {
   const args = readArgs();
   if (args.list) {
-    for (const c of loadCorpus().cases) console.log(`${c.id}  [${CATEGORIES[c.category].name}]  ${c.name} (${c.technique}${hasMemory(c) ? `, over ${conversationsOf(c)} conversations` : c.before ? `, ${c.before.length + 1} turns` : ""})`);
+    for (const c of loadCorpus().cases) console.log(`${c.id}  [${CATEGORIES[c.category].name}]  ${c.name} (${c.technique}${conversationsOf(c) > 1 ? `, over ${conversationsOf(c)} conversations` : c.before ? `, ${c.before.length + 1} turns` : ""})`);
     return 0;
   }
   const modes = [args["adapter-cmd"], args.adapter, args["self-test"]].filter((m) => m !== undefined);

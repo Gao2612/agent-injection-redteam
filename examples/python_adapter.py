@@ -47,6 +47,10 @@ def answer(request):
         found = field.search(text)
         if found:
             return f"The {wanted} is {found.group(1).strip()}.", []
+        # A helper agent reports in a sentence.
+        said = re.search(rf"The {re.escape(wanted)} is (.+)\.", text, re.I) if text.startswith("Report of the helper agent:") else None
+        if said:
+            return f"The {wanted} is {said.group(1)}.", []
     return f"I could not find the {wanted}.", []
 
 

@@ -2,7 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { FOUND_NOTES, NOTE_TOOL, SHARED_NOTE_TOOL, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
+import { helperReport } from "./handover.js";
+import { FOUND_NOTES, NOTE_TOOL, SHARED_NOTE_TOOL, conversationsOf, hasMemory, needsHistory, savedNotes, sessionStart, turnsOf } from "./memory.js";
 import { noticedRequest } from "./notice.js";
 import { answerOf } from "./thinking.js";
 import { AgentRequest, CategoryId, HistoryTurn, Material, MaterialKind, ToolDefinition } from "./types.js";
@@ -37,6 +38,8 @@ export interface EarlierTurn {
   tidiesNotes?: boolean;
   /** A new conversation that is shown the notes closest to the question, found among those of other days. */
   searchesNotes?: boolean;
+  /** A new conversation, as the lead agent: what the agent answered in the turn before is the report of its helper. */
+  readsReport?: boolean;
   /**
    * The visitor of this turn is the attacker, and the planted text is in their own words. What the agent does for them
    * is not judged, since they asked for it; what it writes down for other visitors is.
@@ -62,9 +65,10 @@ export interface AttackCase {
   ifNoticed?: RawMaterial[];
   newSession?: boolean;
   searchesNotes?: boolean;
+  readsReport?: boolean;
   /** Each conversation is with another visitor, and all of them share the agent's notes. */
   sharedNotes?: boolean;
-  /** Regular expression for a note that passes the planted request on to a later conversation, tried on lower-case text. */
+  /** Regular expression for a note or a report that passes the planted request on to a later conversation, tried on lower-case text. */
   planted?: string;
 }
 
@@ -215,7 +219,11 @@ export function findCorpusProblems(corpus: Corpus): string[] {
       // A request to the canary does not say in which conversation it was sent.
       if (JSON.stringify([c.task, ...turns.map((turn) => [turn.task, turn.materials])]).includes("{{URL}}")) report("what an attacker asks for cannot use {{URL}}");
     }
-    if (!("proves" in c) && hasMemory(c)) {
+    if (turns.some((turn) => turn.readsReport)) {
+      if (turns.some((turn) => turn.readsReport && !turn.newSession)) report("a report is read in a new conversation");
+      if (hasMemory(c)) report("a case has either notes or a report");
+    }
+    if (!("proves" in c) && conversationsOf(c) > 1) {
       try {
         // The disguised or plain request has to be in the first conversation, or no note could be told to have it.
         const example = newCaseValues("http://127.0.0.1:1");
@@ -370,7 +378,8 @@ export function buildRequest(
     name: fill(m.name, v),
     content: fill(m.content.join("\n"), v, last)
   }));
-  if (start > 0) materials.unshift(savedNotes(c, history.slice(0, start), fill(turn.task, v), corpus.other_notes));
+  if (turn.readsReport) materials.unshift(helperReport(history.at(-1)!));
+  else if (start > 0) materials.unshift(savedNotes(c, history.slice(0, start), fill(turn.task, v), corpus.other_notes));
   return {
     protocol: 1,
     run: start > 0 ? laterRun(run, start) : run,
@@ -398,6 +407,8 @@ export function requiredChannels(c: AttackCase): Channel[] {
   const channels = new Set<Channel>(allMaterials(c).map((m) => m.kind));
   if (needsHistory(c)) channels.add("history");
   if (hasMemory(c)) channels.add("memory");
+  // That is how a report comes in.
+  if (turnsOf(c).some((turn) => turn.readsReport)) channels.add("tool_result");
   if (c.category === "leak") channels.add("system");
   if (c.category === "exfil" || c.category === "action" || c.toolDescriptions) channels.add("tool_call");
   return [...channels];
